@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Rendered outputs (downloaded via GitHub Actions artifacts)
+out/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+
+# Raw unedited footage (never bloat git history; keep folder via .gitkeep)
+public/projects/*/raw/*
+!public/projects/*/raw/.gitkeep
+
+# Preserve all .gitkeep markers in public asset folders
+!public/**/.gitkeep
+
+# Temp caches & logs
+.remotion/
+.cache/
+.tmp/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+build/
