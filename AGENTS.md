@@ -14,6 +14,8 @@ The operator has **no local desktop IDE** and **no local Video Annotator Sidecar
 - `safeZones.ts` & `SafeZoneGuide.tsx` — Exact TikTok 9:16 safe-zone geometry (`top >= 270`, `bottom <= 1498`, `left >= 60`, `right <= 907`) and `<SafeFrame>`.
 - `timelineMath.ts` — Exact `TransitionSeries` duration & overlap calculator.
 - `MediaStage.tsx` — Aspect-ratio-preserving product/media stage with slow pan/zoom and graceful missing-asset placeholders.
+- `Product3DStage.tsx` — Reusable deterministic `@remotion/three` 3D stage supporting real `.glb` scans (`useGLTF`) and 2.5D real `.png` cutout planes with CAD perspective grid, studio rim lighting, contact shadows, and 3D callout rings/leaders.
+- `WireframeHuman.tsx` — Reusable Mixamo `.fbx` (`public/shared/models/humans/`) glowing cyan/white wireframe human figure with deterministic `useCurrentFrame()` animation playback and anatomical highlight rings (core, lower back, hips, knees, shoulders, neck).
 - `AudioRig.tsx` — Frame-accurate SFX and ambient bed rig with `@remotion/sfx` fallbacks and loop fade-in/out envelopes.
 
 **Rule:** Never hardcode colors, fonts, shadows, card styles, or layout identities inside `src/engine/`.
@@ -44,16 +46,27 @@ Because review happens on an iPhone screen:
    - `tXX-audit-sheet.png` — High-resolution 3x2 contact sheet of 6 evenly spaced frames with `showSafeZones: true` and frame-number labels, designed for effortless pinch-to-zoom inspection on iOS.
    - `tXX.mp4` (or `<slug>-final.mp4`) — Clean 1080×1920, 60fps, H.264 (`yuv420p`, `+faststart`) video with `showSafeZones: false` for instant iPhone playback and direct upload to TikTok.
 
-### 5. Single Bulk-Upload Dropzone (`public/inbox/`)
-To eliminate tedious iPhone file renaming and nested folder uploads, the studio provides one universal tracked dropzone: `public/inbox/` (never gitignored; preserve `public/inbox/.gitkeep`).
-- Whenever the operator says **"sort inbox for `<slug>`"** or starts a new product/trial, **always inspect all files in `public/inbox/` first** (following `.agents/skills/sort-inbox/SKILL.md`).
-- Visually inspect and classify each file into `public/projects/<slug>/`:
-  - Transparent/isolated product photos → `product/` (renamed cleanly, e.g. `belt-10mm-red.png`, `gear-bag.png`)
-  - Text-free AI visuals / 3D stills → `keyframes/` (renamed cleanly, e.g. `squat-beltless.jpg`, `deadlift-belted.jpg`)
-  - Style inspo / listing screenshots → `raw/`
-  - Audio files → `sfx/`
-- **Move (not copy)** sorted files out of `public/inbox/` so `public/inbox/` stays clean for the next batch, keeping `public/inbox/.gitkeep` intact.
-- Always log the exact **`old → new` filename mapping** in the chat summary so the operator can verify nothing was mislabeled.
+### 5. Single Bulk-Upload Dropzone (`public/inbox/`) & Automated TRELLIS.2 3D Pipeline
+To eliminate tedious iPhone file renaming, nested folder uploads, and manual 3D modeling, the studio provides one universal tracked dropzone: `public/inbox/` (never gitignored; preserve `public/inbox/.gitkeep`).
+- Whenever the operator says **"sort inbox for `<slug>`"**, **"build 3D video for `<slug>`"**, or starts a new product/trial:
+  1. **Always inspect and sort all files in `public/inbox/` first** (following `.agents/skills/sort-inbox/SKILL.md`):
+     - Real 3D product scans (`.glb` / `.gltf`) → `public/projects/<slug>/models/` (renamed cleanly, e.g. `belt-10mm-red.glb`)
+     - Transparent/isolated product photos → `public/projects/<slug>/product/` (renamed cleanly, e.g. `belt-10mm-red.png`, `gear-bag.png`)
+     - Hook & B-roll video clips (`.mp4` / `.mov`) → `public/projects/<slug>/clips/` (renamed cleanly, e.g. `hook-squat.mp4`)
+     - Reusable Mixamo human animations (`.fbx`) → `public/shared/models/humans/` (renamed cleanly, e.g. `squat.fbx`, `deadlift.fbx`, `walking.fbx`)
+     - Text-free AI visuals / 3D stills → `public/projects/<slug>/keyframes/` (renamed cleanly, e.g. `squat-beltless.jpg`, `deadlift-belted.jpg`)
+     - Style inspo / listing screenshots → `public/projects/<slug>/raw/`
+     - Audio files → `public/projects/<slug>/sfx/`
+  2. **Move (not copy)** sorted files out of `public/inbox/` so `public/inbox/` stays clean for the next batch, keeping `public/inbox/.gitkeep` intact.
+  3. **Log the exact `old → new` filename mapping** in the chat summary so the operator can verify nothing was mislabeled.
+  4. **Auto-generate `.glb` if missing:** For `"build 3D video for <slug>"`, check if `public/projects/<slug>/models/*.glb` exists. If not, run `scripts/image-to-3d.mjs --slug <slug>` (or trigger `.github/workflows/generate-3d.yml` with `secrets.HF_TOKEN`) to generate the 1-to-1 TRELLIS.2 `.glb` automatically from the primary product `.png`.
+
+### 6. 1-to-1 Product Fidelity Law (Permanent Studio Law)
+- **Exact yellow-basket accuracy only:** Every video MUST display the exact product sold in the TikTok Shop yellow basket—either a real 3D `.glb` scan (auto-generated via `microsoft/TRELLIS.2` into `public/projects/<slug>/models/`) OR the real transparent product `.png` cutout (`public/projects/<slug>/product/`) mounted inside `<Product3DStage />` or `<MediaStage />`.
+- **Mandatory 3D spin audit & immediate 2.5D fallback:** Whenever a `.glb` is generated or used, ALWAYS render a 6-frame audit sheet showing the 3D `.glb` spin so the operator can verify 1-to-1 visual accuracy against the yellow basket on iPhone. If the operator rejects the `.glb` mesh for any artifact or mismatch, **immediately switch `<Product3DStage />` to the 2.5D real `.png` cutout fallback**—NEVER fall back to fake primitive shapes.
+- **Forbidden:** NEVER fabricate, fake, or approximate a sellable product out of Three.js primitive shapes (cylinders, boxes, toruses, spheres). Procedural 3D geometry is strictly limited to studio background grids, light rings, arrows, anatomical highlight rings, and UI accents.
+- **Zero-VO, hook-first structure:** Never rely on voiceover. Lead with a strong **0–2.5s visual hook**, follow with educational soft-selling, and keep on-screen text tight (**5–8 words max per beat**) strictly inside the TikTok safe zone (`top >= 270`, `bottom <= 1498`, `left >= 60`, `right <= 907`).
+- **Modular 15–30s hybrid timelines:** Every product timeline should seamlessly support opening with an uploaded `.mp4`/`.mov` hook clip (`public/projects/<slug>/clips/`) or `<WireframeHuman />` biomechanics visual and transitioning cleanly into `<Product3DStage />` for the real 1-to-1 product reveal, specs, and CTA.
 
 ---
 

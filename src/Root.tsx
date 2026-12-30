@@ -14,6 +14,11 @@ import {
   TemplateT02PropsSchema,
 } from "./projects/_template/trials/t02/Composition";
 import { T02_DURATION_FRAMES } from "./projects/_template/trials/t02/meta";
+import {
+  Template3D,
+  Template3DPropsSchema,
+} from "./projects/_template/trials/t03/Composition";
+import { T03_DURATION_FRAMES } from "./projects/_template/trials/t03/meta";
 import { ATLAS_DURATION_FRAMES } from "./projects/atlas-lever-belt/timeline";
 import {
   AtlasBeltT01,
@@ -48,6 +53,18 @@ export const RemotionRoot = () => {
           width={CANVAS_WIDTH}
           height={CANVAS_HEIGHT}
           schema={TemplateT02PropsSchema}
+          defaultProps={{
+            showSafeZones: false,
+          }}
+        />
+        <Composition
+          id="Template3D"
+          component={Template3D}
+          durationInFrames={T03_DURATION_FRAMES}
+          fps={STUDIO_FPS}
+          width={CANVAS_WIDTH}
+          height={CANVAS_HEIGHT}
+          schema={Template3DPropsSchema}
           defaultProps={{
             showSafeZones: false,
           }}

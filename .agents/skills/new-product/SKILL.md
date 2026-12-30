@@ -13,11 +13,12 @@ Use this skill when starting a new TikTok Affiliate product in `tiktok-video-hq`
 
 ## Steps
 1. **Create asset directories** with `.gitkeep` markers:
-   - `public/projects/<slug>/raw/.gitkeep` (git-ignored raw footage except `.gitkeep`)
+   - `public/projects/<slug>/models/.gitkeep` (real 1-to-1 `.glb`/`.gltf` product scans for `<Product3DStage />`)
    - `public/projects/<slug>/product/.gitkeep` (clean transparent PNG product cutouts)
+   - `public/projects/<slug>/clips/.gitkeep` (`.mp4`/`.mov` 0–2.5s hook clips and B-roll)
    - `public/projects/<slug>/keyframes/.gitkeep` (high-res product stills)
-   - `public/projects/<slug>/clips/.gitkeep` (trimmed/optimized video clips)
    - `public/projects/<slug>/sfx/.gitkeep` (optional product-specific sound effects)
+   - `public/projects/<slug>/raw/.gitkeep` (git-ignored screenshots/raw footage except `.gitkeep`)
 2. **Create `src/projects/<slug>/brief.md`** following `.agents/agents/script-researcher.md`:
    - Product summary, buyer pain point, verifiable proof points, asset inventory, AI-disclosure status (`aiDisclosureRequired: true | false`).
 3. **Create `src/projects/<slug>/copy.ts`**:
