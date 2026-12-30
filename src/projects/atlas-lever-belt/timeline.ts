@@ -49,6 +49,9 @@ export const ATLAS_ASSETS = {
   deadliftBelted: "projects/atlas-lever-belt/keyframes/deadlift-belted.jpg",
   belt10mmRed: "projects/atlas-lever-belt/product/belt-10mm-red.png",
   belt13mmBlack: "projects/atlas-lever-belt/product/belt-13mm-black.png",
+  beltDuoHero: "projects/atlas-lever-belt/product/belt-duo-hero.png",
+  leverBuckleCloseup: "projects/atlas-lever-belt/product/lever-buckle-closeup.png",
+  beltEmbossedDetail: "projects/atlas-lever-belt/product/belt-embossed-detail.png",
   gearBag: "projects/atlas-lever-belt/product/gear-bag.png",
 } as const;
 

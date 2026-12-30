@@ -1167,11 +1167,18 @@ export const Beat6ProductScene: React.FC<AtlasSceneProps> = ({ kit, mode }) => {
             </span>
           </div>
 
-          {/* Product cutout (zero distortion) */}
+          {/* Product cutout (zero distortion + studio spotlight halo for dark leather contrast) */}
           <div
             style={{
               flex: 1,
               margin: "12px 0",
+              borderRadius: 16,
+              background:
+                mode === "blueprint"
+                  ? "radial-gradient(ellipse at 50% 52%, rgba(248, 250, 252, 0.24) 0%, rgba(56, 189, 248, 0.14) 44%, rgba(7, 16, 31, 0) 76%)"
+                  : "radial-gradient(ellipse at 50% 55%, rgba(239, 233, 221, 0.85) 0%, rgba(255, 255, 255, 0) 75%)",
+              padding: 12,
+              boxSizing: "border-box",
               opacity: interpolate(swapPop, [0, 1], [0.25, 1]),
               scale: String(interpolate(swapPop, [0, 1], [0.94, 1])),
             }}
@@ -1285,7 +1292,7 @@ export const Beat6ProductScene: React.FC<AtlasSceneProps> = ({ kit, mode }) => {
 
 /* ============================================================================
  * BEAT 7 (2.5s net / 150f seq) — End Card & Loopable CTA
- * Pairs belt cutout + gear-bag.png with zero distortion & safe-zone CTA pill.
+ * Pairs belt duo cutout + gear-bag.png with zero distortion & safe-zone CTA pill.
  * ========================================================================== */
 export const Beat7CtaScene: React.FC<AtlasSceneProps> = ({ kit, mode }) => {
   const frame = useCurrentFrame();
@@ -1301,17 +1308,21 @@ export const Beat7CtaScene: React.FC<AtlasSceneProps> = ({ kit, mode }) => {
   });
 
   const pillPulse = 1 + Math.sin((frame / fps) * Math.PI * 2.5) * 0.02;
+  const spotlightBg =
+    mode === "blueprint"
+      ? "radial-gradient(ellipse at 50% 52%, rgba(248, 250, 252, 0.24) 0%, rgba(56, 189, 248, 0.12) 48%, rgba(14, 28, 54, 0.92) 86%)"
+      : "#FFFFFF";
 
   return (
     <AbsoluteFill>
       <Backdrop variant="cta" />
-      <SafeFrame padding={16} style={{ justifyContent: "space-between", gap: 18 }}>
+      <SafeFrame padding={16} style={{ justifyContent: "space-between", gap: 16 }}>
         {/* Product Title Header */}
         <div
           style={{
             display: "flex",
             flexDirection: "column",
-            gap: 8,
+            gap: 6,
             opacity: interpolate(enter, [0, 1], [0, 1]),
           }}
         >
@@ -1329,7 +1340,7 @@ export const Beat7CtaScene: React.FC<AtlasSceneProps> = ({ kit, mode }) => {
           <div
             style={{
               fontFamily: kit.tokens.displayFont,
-              fontSize: 56,
+              fontSize: 54,
               fontWeight: 800,
               lineHeight: 1.06,
               letterSpacing: "-0.025em",
@@ -1340,26 +1351,26 @@ export const Beat7CtaScene: React.FC<AtlasSceneProps> = ({ kit, mode }) => {
           </div>
         </div>
 
-        {/* Belt Cutout + Free Gear Bag Pairing (strictly objectFit: contain) */}
+        {/* Aspect-matched stacked wide product pairing (belt duo + free gear bag) */}
         <div
           style={{
             display: "flex",
-            flexDirection: "row",
-            gap: 16,
-            height: 460,
+            flexDirection: "column",
+            gap: 14,
+            height: 486,
           }}
         >
           <div
             style={{
-              flex: 1.18,
-              backgroundColor: kit.tokens.surface,
+              height: 226,
+              background: spotlightBg,
               border:
                 mode === "minimal"
                   ? `3px solid ${kit.tokens.border}`
                   : `1.5px solid ${kit.tokens.border}`,
               borderRadius: kit.tokens.radius,
               boxShadow: mode === "minimal" ? "6px 6px 0px #141413" : undefined,
-              padding: 14,
+              padding: "12px 18px",
               boxSizing: "border-box",
             }}
           >
@@ -1367,10 +1378,10 @@ export const Beat7CtaScene: React.FC<AtlasSceneProps> = ({ kit, mode }) => {
               theme={{ ...slotTheme, surface: "transparent" }}
               objectFit="contain"
               spec={{
-                assetPath: ATLAS_ASSETS.belt10mmRed,
+                assetPath: ATLAS_ASSETS.beltDuoHero,
                 kind: "image",
-                slotLabel: "ATLAS LEVER BELT",
-                hint: "10mm & 13mm available",
+                slotLabel: "ATLAS LEVER BELT (10MM & 13MM)",
+                hint: "10mm Crimson Suede & 13mm Slate Suede",
                 scaleRange: [0.98, 1.03],
               }}
             />
@@ -1378,15 +1389,15 @@ export const Beat7CtaScene: React.FC<AtlasSceneProps> = ({ kit, mode }) => {
 
           <div
             style={{
-              flex: 0.88,
-              backgroundColor: kit.tokens.surface,
+              height: 246,
+              background: spotlightBg,
               border:
                 mode === "minimal"
                   ? `3px solid ${kit.tokens.border}`
                   : `1.5px solid ${kit.tokens.accent}`,
               borderRadius: kit.tokens.radius,
               boxShadow: mode === "minimal" ? "6px 6px 0px #141413" : undefined,
-              padding: 14,
+              padding: "12px 18px",
               boxSizing: "border-box",
             }}
           >
@@ -1396,8 +1407,8 @@ export const Beat7CtaScene: React.FC<AtlasSceneProps> = ({ kit, mode }) => {
               spec={{
                 assetPath: ATLAS_ASSETS.gearBag,
                 kind: "image",
-                slotLabel: "FREE GEAR BAG",
-                hint: "Included with belt",
+                slotLabel: "FREE GEAR BAG INCLUDED",
+                hint: "Atlas Originals Premium Gear Bag included",
                 scaleRange: [0.98, 1.04],
               }}
             />
@@ -1456,12 +1467,12 @@ export const Beat7CtaScene: React.FC<AtlasSceneProps> = ({ kit, mode }) => {
                 : `2px solid ${kit.tokens.accent}`,
             boxShadow: mode === "minimal" ? "8px 8px 0px #141413" : undefined,
             borderRadius: 20,
-            padding: "24px 24px",
+            padding: "22px 24px",
             display: "flex",
             flexDirection: "column",
             alignItems: "center",
             textAlign: "center",
-            gap: 12,
+            gap: 10,
           }}
         >
           <div
