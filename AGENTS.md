@@ -44,6 +44,17 @@ Because review happens on an iPhone screen:
    - `tXX-audit-sheet.png` — High-resolution 3x2 contact sheet of 6 evenly spaced frames with `showSafeZones: true` and frame-number labels, designed for effortless pinch-to-zoom inspection on iOS.
    - `tXX.mp4` (or `<slug>-final.mp4`) — Clean 1080×1920, 60fps, H.264 (`yuv420p`, `+faststart`) video with `showSafeZones: false` for instant iPhone playback and direct upload to TikTok.
 
+### 5. Single Bulk-Upload Dropzone (`public/inbox/`)
+To eliminate tedious iPhone file renaming and nested folder uploads, the studio provides one universal tracked dropzone: `public/inbox/` (never gitignored; preserve `public/inbox/.gitkeep`).
+- Whenever the operator says **"sort inbox for `<slug>`"** or starts a new product/trial, **always inspect all files in `public/inbox/` first** (following `.agents/skills/sort-inbox/SKILL.md`).
+- Visually inspect and classify each file into `public/projects/<slug>/`:
+  - Transparent/isolated product photos → `product/` (renamed cleanly, e.g. `belt-10mm-red.png`, `gear-bag.png`)
+  - Text-free AI visuals / 3D stills → `keyframes/` (renamed cleanly, e.g. `squat-beltless.jpg`, `deadlift-belted.jpg`)
+  - Style inspo / listing screenshots → `raw/`
+  - Audio files → `sfx/`
+- **Move (not copy)** sorted files out of `public/inbox/` so `public/inbox/` stays clean for the next batch, keeping `public/inbox/.gitkeep` intact.
+- Always log the exact **`old → new` filename mapping** in the chat summary so the operator can verify nothing was mislabeled.
+
 ---
 
 ## Delegation Roles (`.agents/agents/`)
@@ -60,6 +71,7 @@ When executing complex video tasks, delegate or adopt the specialized lenses def
 ## Reusable Workflows (`.agents/skills/`)
 
 Follow the runbooks in `.agents/skills/` for routine studio operations:
+- `sort-inbox` — Classify, cleanly rename, and move bulk-uploaded iPhone files from `public/inbox/` into `public/projects/<slug>/`.
 - `new-product` — Scaffold a new product workspace (`src/projects/<slug>/` + `public/projects/<slug>/`).
 - `new-style-kit` — Create and register a new visual Style Kit in `src/styles/`.
 - `new-trial` — Branch a new non-destructive trial (`tXX`) and register its `<Composition>`.
