@@ -1,0 +1,76 @@
+# TikTok Affiliate Video Making HQ — Studio Constitution (`AGENTS.md`)
+
+This repository (`tiktok-video-hq`) is a permanent, **100% iPhone-operable** studio for producing TikTok Affiliate videos with Remotion and GitHub Actions.
+
+The operator has **no local desktop IDE** and **no local Video Annotator Sidecar**. Every workflow—briefing, branching trials, triggering cloud renders, auditing safe zones, and downloading final MP4s—must work end-to-end from an iPhone (GitHub Mobile app + iOS Safari/Files).
+
+---
+
+## Core Architectural Principles
+
+### 1. UI-Agnostic Engine (`src/engine/`)
+`src/engine/` contains strictly reusable, theme-free primitives:
+- `types.ts` — Shared contracts (`StyleKit`, `CopySchema`, `TrialMeta`, `SfxCue`, `MediaSlotSpec`).
+- `safeZones.ts` & `SafeZoneGuide.tsx` — Exact TikTok 9:16 safe-zone geometry (`top >= 270`, `bottom <= 1498`, `left >= 60`, `right <= 907`) and `<SafeFrame>`.
+- `timelineMath.ts` — Exact `TransitionSeries` duration & overlap calculator.
+- `MediaStage.tsx` — Aspect-ratio-preserving product/media stage with slow pan/zoom and graceful missing-asset placeholders.
+- `AudioRig.tsx` — Frame-accurate SFX and ambient bed rig with `@remotion/sfx` fallbacks and loop fade-in/out envelopes.
+
+**Rule:** Never hardcode colors, fonts, shadows, card styles, or layout identities inside `src/engine/`.
+
+### 2. Swappable Style Kits (`src/styles/<kit-id>/`)
+Visual identity is never fixed. All typography, color palettes, motion language, callouts, badges, cards, and backgrounds live in pluggable **Style Kits** under `src/styles/<kit-id>/` and are registered in `src/styles/registry.ts`.
+
+Starter kits included at bootstrap:
+- `_starter-blueprint` — Dark navy CAD grid, hairline `@remotion/paths` L-callouts, monospace tags, telemetry rings.
+- `_starter-minimal` — Warm-white editorial layout, bold grotesk typography, tilted cards, accent highlighter swipe.
+- `_starter-native-ugc` — Dark blurred backdrop, native TikTok pill captions, split-screen comparison frame, bold badges.
+
+Any product or trial may reuse a kit, fork a kit, or create a brand-new Style Kit tailored to the product niche.
+
+### 3. Multi-Trial Non-Destructive Iteration (`src/projects/<slug>/`)
+Every product lives in `src/projects/<slug>/` with:
+- `brief.md` — Product facts, target audience, evidence/claims, raw asset inventory, compliance notes.
+- `copy.ts` — Structured, Zod-validated copy shared across trials (or overridden per trial for hook A/B tests).
+- `TRIAL_LOG.md` — Permanent ledger recording every trial's Style Kit, hypothesis, audit sheet notes, mobile review feedback, and verdict (`KEEP` / `ITERATE` / `DISCARD` / `PROMOTED`).
+- `trials/t01/`, `trials/t02/`, ... — Isolated, non-destructive trial compositions (`<Slug>T01`, `<Slug>T02`, ...).
+
+**Rule:** Never overwrite a previously rendered trial (`t01`) when testing a new UI, hook, or pacing. Always branch a new trial (`t02`, `t03`, ...) and log it in `TRIAL_LOG.md`. Nothing is rendered to `out/<slug>/final/` until the operator explicitly approves a winning trial.
+
+### 4. Mobile-First Audit Sheet Review Loop
+Because review happens on an iPhone screen:
+1. Every trial exposes a Zod-validated `showSafeZones: z.boolean().default(false)` prop.
+2. Every render produces **two** deliverables packaged into a single GitHub Actions artifact (`<slug>-<trial_id>-review`):
+   - `tXX-audit-sheet.png` — High-resolution 3x2 contact sheet of 6 evenly spaced frames with `showSafeZones: true` and frame-number labels, designed for effortless pinch-to-zoom inspection on iOS.
+   - `tXX.mp4` (or `<slug>-final.mp4`) — Clean 1080×1920, 60fps, H.264 (`yuv420p`, `+faststart`) video with `showSafeZones: false` for instant iPhone playback and direct upload to TikTok.
+
+---
+
+## Delegation Roles (`.agents/agents/`)
+
+When executing complex video tasks, delegate or adopt the specialized lenses defined in `.agents/agents/`:
+1. **`script-researcher.md`** — Converts product info into evidence-first `brief.md` and tight zero-VO `copy.ts` (5–9 words max per beat).
+2. **`style-director.md`** — Selects or designs a bespoke Style Kit (`src/styles/<kit-id>/`) matched to the product category and hook psychology.
+3. **`motion-builder.md`** — Implements 60fps frame-driven Remotion scenes, `TransitionSeries` timing math, and trial compositions.
+4. **`audio-designer.md`** — Designs frame-accurate `SfxCue` maps and ambient beds using `AudioRig` without overpowering mobile speakers.
+5. **`qa-director.md`** — Runs `typecheck`, verifies safe-zone compliance across the 6-frame audit sheet, checks product cutout integrity, and records structured verdicts in `TRIAL_LOG.md`.
+
+---
+
+## Reusable Workflows (`.agents/skills/`)
+
+Follow the runbooks in `.agents/skills/` for routine studio operations:
+- `new-product` — Scaffold a new product workspace (`src/projects/<slug>/` + `public/projects/<slug>/`).
+- `new-style-kit` — Create and register a new visual Style Kit in `src/styles/`.
+- `new-trial` — Branch a new non-destructive trial (`tXX`) and register its `<Composition>`.
+- `render-trial` — Run local or cloud renders producing the 3×2 audit sheet and clean MP4.
+- `promote-final` — Lock an approved trial into the `final` output tier and update `TRIAL_LOG.md`.
+
+---
+
+## Mandatory Rules (`.agents/rules/`)
+
+Always enforce all three rule sets in `.agents/rules/`:
+- `tiktok-compliance.md`
+- `remotion-standards.md`
+- `trial-discipline.md`

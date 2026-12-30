@@ -1,0 +1,122 @@
+name: Render Trial (iPhone Cloud Renderer)
+
+on:
+  workflow_dispatch:
+    inputs:
+      composition_id:
+        description: "Remotion Composition ID (e.g. TemplateT01)"
+        required: true
+        type: string
+        default: "TemplateT01"
+      project_slug:
+        description: "Project folder slug under src/projects/ (e.g. _template)"
+        required: true
+        type: string
+        default: "_template"
+      trial_id:
+        description: "Trial identifier (e.g. t01, t02)"
+        required: true
+        type: string
+        default: "t01"
+      output_tier:
+        description: "Output tier (trial -> out/<slug>/trials/tXX.mp4, final -> out/<slug>/final/<slug>-final.mp4)"
+        required: true
+        type: choice
+        default: "trial"
+        options:
+          - trial
+          - final
+
+concurrency:
+  group: render-${{ inputs.project_slug }}-${{ inputs.trial_id }}-${{ inputs.output_tier }}
+  cancel-in-progress: true
+
+jobs:
+  render:
+    name: Render ${{ inputs.project_slug }} / ${{ inputs.trial_id }} (${{ inputs.output_tier }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Cache npm store
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('**/package-lock.json', '**/package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Typecheck TypeScript
+        run: npm run typecheck
+
+      - name: Ensure Remotion Chromium and FFmpeg
+        run: |
+          npx remotion browser ensure
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            echo "System ffmpeg not found; installing..."
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          fi
+          ffmpeg -version | head -n 2
+
+      - name: Render 6-frame safe-zone audit sheet
+        run: |
+          node scripts/render-trial.mjs \
+            --slug "${{ inputs.project_slug }}" \
+            --trial "${{ inputs.trial_id }}" \
+            --comp "${{ inputs.composition_id }}" \
+            --tier "${{ inputs.output_tier }}" \
+            --skip-typecheck \
+            --only-audit
+
+      - name: Render clean 1080x1920 60fps MP4
+        run: |
+          node scripts/render-trial.mjs \
+            --slug "${{ inputs.project_slug }}" \
+            --trial "${{ inputs.trial_id }}" \
+            --comp "${{ inputs.composition_id }}" \
+            --tier "${{ inputs.output_tier }}" \
+            --skip-typecheck \
+            --only-video
+
+      - name: Prepare artifact paths
+        id: paths
+        shell: bash
+        run: |
+          SLUG="${{ inputs.project_slug }}"
+          TRIAL="${{ inputs.trial_id }}"
+          TIER="${{ inputs.output_tier }}"
+          AUDIT_PATH="out/${SLUG}/trials/${TRIAL}-audit-sheet.png"
+          if [ "${TIER}" = "final" ]; then
+            VIDEO_PATH="out/${SLUG}/final/${SLUG}-final.mp4"
+          else
+            VIDEO_PATH="out/${SLUG}/trials/${TRIAL}.mp4"
+          fi
+          echo "audit_path=${AUDIT_PATH}" >> "$GITHUB_OUTPUT"
+          echo "video_path=${VIDEO_PATH}" >> "$GITHUB_OUTPUT"
+          ls -lh "${AUDIT_PATH}" "${VIDEO_PATH}"
+
+      - name: Upload iPhone review artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.project_slug }}-${{ inputs.trial_id }}-review
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            ${{ steps.paths.outputs.video_path }}
+            ${{ steps.paths.outputs.audit_path }}
