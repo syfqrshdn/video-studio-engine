@@ -94,9 +94,39 @@ function resolveFfmpeg() {
   return { cmd: "npx", prefix: ["remotion", "ffmpeg"] };
 }
 
+function getPreferredGlRenderer() {
+  if (process.env.REMOTION_GL) {
+    return process.env.REMOTION_GL;
+  }
+  // GitHub Actions / headless Linux CI runners have no GPU; swangle (SwiftShader on ANGLE) is Remotion's official WebGL backend there.
+  return process.env.CI ? "swangle" : "angle";
+}
+
+function runRemotionWithGlFallback(baseArgs, options = {}) {
+  const preferredGl = getPreferredGlRenderer();
+  const fallbacks = [preferredGl, "swangle", "swiftshader"].filter(
+    (v, i, arr) => arr.indexOf(v) === i,
+  );
+
+  let lastErr;
+  for (let i = 0; i < fallbacks.length; i += 1) {
+    const gl = fallbacks[i];
+    try {
+      return runCommand("npx", [...baseArgs, `--gl=${gl}`], options);
+    } catch (err) {
+      lastErr = err;
+      if (i < fallbacks.length - 1) {
+        console.warn(
+          `\n⚠ Remotion command failed with --gl=${gl}; retrying with --gl=${fallbacks[i + 1]}...`,
+        );
+      }
+    }
+  }
+  throw lastErr;
+}
+
 function getCompositionMeta(compId) {
-  const res = runCommand(
-    "npx",
+  const res = runRemotionWithGlFallback(
     ["remotion", "compositions", ENTRY_POINT],
     { capture: true },
   );
@@ -131,25 +161,6 @@ function computeSixAuditFrames(durationInFrames) {
     frames.push(frame);
   }
   return frames;
-}
-
-function getPreferredGlRenderer() {
-  return process.env.REMOTION_GL || "angle";
-}
-
-function runRemotionWithGlFallback(baseArgs) {
-  const preferredGl = getPreferredGlRenderer();
-  try {
-    return runCommand("npx", [...baseArgs, `--gl=${preferredGl}`]);
-  } catch (err) {
-    if (preferredGl === "swiftshader") {
-      throw err;
-    }
-    console.warn(
-      `\n⚠ Remotion render failed with --gl=${preferredGl}; retrying once with --gl=swiftshader fallback...`,
-    );
-    return runCommand("npx", [...baseArgs, "--gl=swiftshader"]);
-  }
 }
 
 function buildAuditContactSheet({ compId, trial, meta, outDir }) {

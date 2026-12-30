@@ -37,7 +37,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      REMOTION_GL: angle
+      # GitHub Actions ubuntu-latest has no hardware GPU; swangle (SwiftShader on ANGLE)
+      # is Remotion's official headless Linux WebGL backend (render-trial.mjs also falls back cleanly).
+      REMOTION_GL: swangle
 
     steps:
       - name: Checkout repository
