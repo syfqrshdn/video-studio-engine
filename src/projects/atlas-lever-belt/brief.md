@@ -33,20 +33,25 @@
 - **Voiceover:** Zero-VO default (100% readable muted on a 6.1" iPhone screen; crisp SFX accents via `AudioRig`)
 
 ## 5. Asset Inventory (`public/projects/atlas-lever-belt/`)
-> **Current status at scaffold:** None of the files below have been uploaded yet; `MediaStage` renders clean labeled placeholder slots until each file is dropped into `public/projects/atlas-lever-belt/`.
 
-### Keyframes (`public/projects/atlas-lever-belt/keyframes/`)
+### Product Cutouts (`public/projects/atlas-lever-belt/product/`) — ✅ Sorted from `public/inbox/`
+- `belt-10mm-red.png` ✅ — Beat 6 (first 2.0s: 10mm black suede / crimson red interior)
+- `belt-13mm-black.png` ✅ — Beat 6 (next 2.0s: 13mm all-black / slate-grey interior)
+- `belt-duo-hero.png` ✅ — Beat 7 (End Card hero duo showing both 10mm crimson & 13mm lever)
+- `gear-bag.png` ✅ — Beat 7 (Free Gear Bag paired cleanly below belt duo)
+- `lever-buckle-closeup.png` ✅ — Available for future close-up trial beats
+- `belt-embossed-detail.png` ✅ — Available for future suede/embossing detail beats
+
+### Reference Screenshots (`public/projects/atlas-lever-belt/raw/`, gitignored) — ✅ Sorted from `public/inbox/`
+- `listing-01-hero-duo.png`, `listing-02-belt-13mm.png`, `listing-04-lever-closeup.png`, `listing-05-belt-10mm.png`, `listing-07-embossed-suede.png`, `listing-08-gear-bag.png`
+
+### Keyframes (`public/projects/atlas-lever-belt/keyframes/`) — ⏳ Pending upload
 - `squat-beltless.jpg` — Beat 1 (left/before side of diagonal squat compare)
 - `squat-belted.jpg` — Beat 1 (after diagonal wipe) & Beat 3 (dimmed telemetry backdrop)
 - `torso-beltless.jpg` — Beat 2 (initial 45° torso frame before belted reveal)
 - `torso-belted.jpg` — Beat 2 (45° torso with belt + 360° wall mechanism)
 - `deadlift-beltless.jpg` — Beat 4 (before side of worm's-eye diagonal deadlift compare)
 - `deadlift-belted.jpg` — Beat 4 (after diagonal wipe)
-
-### Product Cutouts (`public/projects/atlas-lever-belt/product/`)
-- `belt-10mm-red.png` — Beat 6 (first 2.0s: 10mm black suede / crimson red interior) & Beat 7 pairing
-- `belt-13mm-black.png` — Beat 6 (next 2.0s: 13mm all-black / slate-grey interior)
-- `gear-bag.png` — Beat 7 (Free Gear Bag paired cleanly alongside belt cutout)
 
 ### SFX (`public/projects/atlas-lever-belt/sfx/`)
 - Empty (`.gitkeep`) — `AudioRig` automatically uses `@remotion/sfx` fallbacks until custom `.wav` cues are added.
