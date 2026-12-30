@@ -9,7 +9,8 @@
     "build": "remotion bundle",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src && tsc --noEmit",
-    "render:trial": "node scripts/render-trial.mjs"
+    "render:trial": "node scripts/render-trial.mjs",
+    "generate:3d": "node scripts/image-to-3d.mjs"
   },
   "dependencies": {
     "@react-three/drei": "10.7.9",

@@ -34,9 +34,14 @@ export type Product3DStageProps = {
   readonly modelPath?: string;
   /**
    * Relative path inside public/ to the real transparent product .png cutout
-   * used in 2.5D mode when no .glb model exists.
+   * used in 2.5D mode when no .glb model exists or when forceCutoutFallback=true.
    */
   readonly cutoutPath?: string;
+  /**
+   * Set true if the operator rejects a generated .glb mesh during audit-sheet
+   * review to immediately force the 1-to-1 2.5D real .png cutout fallback.
+   */
+  readonly forceCutoutFallback?: boolean;
   /** Label shown only if neither a .glb model nor a .png cutout is present yet. */
   readonly slotLabel?: string;
   /** Studio backdrop color (default: deep dark navy/charcoal). */
@@ -481,10 +486,13 @@ const StudioStageAccents: React.FC<{
  *   2. Real 2.5D transparent .png cutout plane (public/projects/<slug>/product/*.png)
  *   Never constructs a fake product out of Three.js primitives.
  */
-export const Product3DStage: React.FC<Product3DStageProps> = ({
+export const Product3DStage: React.FC<
+  Product3DStageProps & { readonly children?: React.ReactNode }
+> = ({
   projectSlug,
   modelPath,
   cutoutPath,
+  forceCutoutFallback = false,
   slotLabel = "UPLOAD REAL .GLB OR .PNG CUTOUT",
   backgroundColor = "#080E1A",
   accentColor = "#38BDF8",
@@ -494,12 +502,15 @@ export const Product3DStage: React.FC<Product3DStageProps> = ({
   targetSize = 2.6,
   width: widthOverride,
   height: heightOverride,
+  children,
 }) => {
   const { width: compWidth, height: compHeight } = useVideoConfig();
   const canvasWidth = widthOverride ?? compWidth;
   const canvasHeight = heightOverride ?? compHeight;
 
-  const resolvedModelPath = resolveProductModelPath(projectSlug, modelPath);
+  const resolvedModelPath = forceCutoutFallback
+    ? null
+    : resolveProductModelPath(projectSlug, modelPath);
   const hasCutout = !resolvedModelPath && hasPublicAsset(cutoutPath);
   const is25D = !resolvedModelPath;
 
@@ -560,6 +571,9 @@ export const Product3DStage: React.FC<Product3DStageProps> = ({
           resolution={256}
           color="#000000"
         />
+
+        {/* Optional reusable 3D scene layers (e.g. <WireframeHuman />) */}
+        {children}
 
         {/* STRICT 1-TO-1 PRODUCT LAYER */}
         <Suspense fallback={null}>
