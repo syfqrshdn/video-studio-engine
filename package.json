@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src && tsc --noEmit",
     "render:trial": "node scripts/render-trial.mjs",
-    "generate:3d": "node scripts/image-to-3d.mjs"
+    "generate:3d": "node scripts/image-to-3d.mjs",
+    "clean:image": "node scripts/clean-image.mjs"
   },
   "dependencies": {
     "@react-three/drei": "10.7.9",
@@ -26,8 +27,12 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "remotion": "4.0.552",
+    "sharp": "0.35.6",
     "three": "0.185.0",
     "zod": "4.6.7"
+  },
+  "optionalDependencies": {
+    "@imgly/background-removal-node": "1.7.1"
   },
   "devDependencies": {
     "@remotion/eslint-config-flat": "4.0.552",

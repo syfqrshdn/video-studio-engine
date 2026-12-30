@@ -2,14 +2,18 @@
 /**
  * Render helper for tiktok-video-hq (`npm run render:trial`).
  *
+ * Supports both the data-driven UniversalProductVideo master composition
+ * (reading `public/projects/<slug>/project.json`) and legacy trial compositions.
+ *
  * Usage:
+ *   npm run render:trial -- --slug atlas-lever-belt
+ *   npm run render:trial -- --slug atlas-lever-belt --only-audit
  *   npm run render:trial -- --slug _template --trial t01 --comp TemplateT01
- *   npm run render:trial -- --slug _template --trial t01 --comp TemplateT01 --tier final
  *
  * Options:
- *   --slug <project_slug>    Project slug under src/projects/ (required)
- *   --trial <trial_id>       Trial identifier, e.g. t01 (required)
- *   --comp <composition_id>  Remotion composition ID, e.g. TemplateT01 (required)
+ *   --slug <project_slug>    Project slug under public/projects/ (required)
+ *   --trial <trial_id>       Trial identifier (default: universal)
+ *   --comp <composition_id>  Remotion composition ID (default: UniversalProductVideo)
  *   --tier <trial|final>     Output tier (default: trial)
  *   --skip-typecheck         Skip `npm run typecheck` (useful when CI already ran it)
  *   --only-audit             Only render the 6-frame safe-zone 3x2 audit contact sheet
@@ -21,12 +25,13 @@ import fs from "node:fs";
 import path from "node:path";
 
 const ENTRY_POINT = "src/index.ts";
+const UNIVERSAL_COMP_ID = "UniversalProductVideo";
 
 function parseArgs(argv) {
   const args = {
     slug: "",
-    trial: "",
-    comp: "",
+    trial: "universal",
+    comp: UNIVERSAL_COMP_ID,
     tier: "trial",
     skipTypecheck: false,
     onlyAudit: false,
@@ -35,16 +40,16 @@ function parseArgs(argv) {
 
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
-    if (token === "--slug") args.slug = argv[++i] ?? "";
-    else if (token === "--trial") args.trial = argv[++i] ?? "";
-    else if (token === "--comp") args.comp = argv[++i] ?? "";
-    else if (token === "--tier") args.tier = argv[++i] ?? "trial";
+    if (token === "--slug") args.slug = (argv[++i] ?? "").trim();
+    else if (token === "--trial") args.trial = (argv[++i] ?? "").trim() || "universal";
+    else if (token === "--comp") args.comp = (argv[++i] ?? "").trim() || UNIVERSAL_COMP_ID;
+    else if (token === "--tier") args.tier = (argv[++i] ?? "").trim() || "trial";
     else if (token === "--skip-typecheck") args.skipTypecheck = true;
     else if (token === "--only-audit") args.onlyAudit = true;
     else if (token === "--only-video") args.onlyVideo = true;
     else if (token === "--help" || token === "-h") {
       console.log(
-        "Usage: npm run render:trial -- --slug <slug> --trial <tXX> --comp <CompId> [--tier trial|final] [--skip-typecheck] [--only-audit] [--only-video]",
+        "Usage: npm run render:trial -- --slug <slug> [--trial <tXX>] [--comp <CompId>] [--tier trial|final] [--skip-typecheck] [--only-audit] [--only-video]",
       );
       process.exit(0);
     } else {
@@ -53,8 +58,8 @@ function parseArgs(argv) {
     }
   }
 
-  if (!args.slug || !args.trial || !args.comp) {
-    console.error("Missing required flags: --slug, --trial, and --comp are required.");
+  if (!args.slug) {
+    console.error("Missing required flag: --slug <project_slug>");
     process.exit(1);
   }
   if (args.tier !== "trial" && args.tier !== "final") {
@@ -62,6 +67,14 @@ function parseArgs(argv) {
     process.exit(1);
   }
   return args;
+}
+
+function buildInputProps(compId, slug, showSafeZones) {
+  const props = { showSafeZones };
+  if (compId === UNIVERSAL_COMP_ID) {
+    props.projectSlug = slug;
+  }
+  return props;
 }
 
 function runCommand(command, cmdArgs, options = {}) {
@@ -125,9 +138,10 @@ function runRemotionWithGlFallback(baseArgs, options = {}) {
   throw lastErr;
 }
 
-function getCompositionMeta(compId) {
+function getCompositionMeta(compId, slug) {
+  const propsJson = JSON.stringify(buildInputProps(compId, slug, false));
   const res = runRemotionWithGlFallback(
-    ["remotion", "compositions", ENTRY_POINT],
+    ["remotion", "compositions", ENTRY_POINT, `--props=${propsJson}`],
     { capture: true },
   );
   const combined = `${res.stdout ?? ""}\n${res.stderr ?? ""}`;
@@ -163,15 +177,17 @@ function computeSixAuditFrames(durationInFrames) {
   return frames;
 }
 
-function buildAuditContactSheet({ compId, trial, meta, outDir }) {
+function buildAuditContactSheet({ compId, slug, trial, meta, outDir }) {
   const frames = computeSixAuditFrames(meta.durationInFrames);
   const tmpDir = path.join(outDir, `tmp-${trial}-audit-frames`);
   fs.mkdirSync(outDir, { recursive: true });
   fs.rmSync(tmpDir, { recursive: true, force: true });
   fs.mkdirSync(tmpDir, { recursive: true });
 
+  const propsJson = JSON.stringify(buildInputProps(compId, slug, true));
+
   console.log(
-    `\nCapturing 6 safe-zone audit stills for ${compId} (${meta.durationInFrames}f @ ${meta.fps}fps, gl=${getPreferredGlRenderer()}): [${frames.join(", ")}]`,
+    `\nCapturing 6 safe-zone audit stills for ${compId} [slug=${slug}] (${meta.durationInFrames}f @ ${meta.fps}fps, gl=${getPreferredGlRenderer()}): [${frames.join(", ")}]`,
   );
 
   // Render each of the 6 evenly spaced checkpoint frames with `remotion still`.
@@ -196,7 +212,7 @@ function buildAuditContactSheet({ compId, trial, meta, outDir }) {
       compId,
       stillPath,
       `--frame=${frameNum}`,
-      `--props=${JSON.stringify({ showSafeZones: true })}`,
+      `--props=${propsJson}`,
     ]);
 
     if (!fs.existsSync(stillPath)) {
@@ -239,6 +255,7 @@ function renderCleanVideo({ compId, slug, trial, tier }) {
 
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   const rawOutPath = `${outPath}.raw.mp4`;
+  const propsJson = JSON.stringify(buildInputProps(compId, slug, false));
 
   runRemotionWithGlFallback([
     "remotion",
@@ -249,7 +266,7 @@ function renderCleanVideo({ compId, slug, trial, tier }) {
     "--codec=h264",
     "--pixel-format=yuv420p",
     "--crf=18",
-    `--props=${JSON.stringify({ showSafeZones: false })}`,
+    `--props=${propsJson}`,
   ]);
 
   // Fast lossless remux with +faststart so iPhone Safari & Files begin playback instantly.
@@ -281,7 +298,7 @@ function main() {
   const trialsOutDir = path.join("out", args.slug, "trials");
   fs.mkdirSync(trialsOutDir, { recursive: true });
 
-  const meta = getCompositionMeta(args.comp);
+  const meta = getCompositionMeta(args.comp, args.slug);
   if (meta.width !== 1080 || meta.height !== 1920) {
     console.warn(
       `Warning: Composition ${args.comp} is ${meta.width}x${meta.height} (expected 1080x1920 for TikTok 9:16).`,
@@ -299,6 +316,7 @@ function main() {
   if (shouldAudit) {
     buildAuditContactSheet({
       compId: args.comp,
+      slug: args.slug,
       trial: args.trial,
       meta,
       outDir: trialsOutDir,

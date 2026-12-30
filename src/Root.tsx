@@ -5,6 +5,11 @@ import {
   STUDIO_FPS,
 } from "./engine/safeZones";
 import {
+  UniversalProductVideo,
+  calculateUniversalMetadata,
+} from "./engine/UniversalProductVideo";
+import { UniversalVideoPropsSchema } from "./engine/types";
+import {
   TemplateT01,
   TemplateT01PropsSchema,
 } from "./projects/_template/trials/t01/Composition";
@@ -32,6 +37,21 @@ import {
 export const RemotionRoot = () => {
   return (
     <>
+      <Composition
+        id="UniversalProductVideo"
+        component={UniversalProductVideo}
+        durationInFrames={18 * STUDIO_FPS}
+        fps={STUDIO_FPS}
+        width={CANVAS_WIDTH}
+        height={CANVAS_HEIGHT}
+        schema={UniversalVideoPropsSchema}
+        calculateMetadata={calculateUniversalMetadata}
+        defaultProps={{
+          projectSlug: "_template",
+          showSafeZones: false,
+        }}
+      />
+
       <Folder name="template">
         <Composition
           id="TemplateT01"

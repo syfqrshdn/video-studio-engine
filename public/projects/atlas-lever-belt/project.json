@@ -1,0 +1,56 @@
+{
+  "slug": "atlas-lever-belt",
+  "durationSeconds": 20,
+  "theme": "cad-blueprint",
+  "accentColor": "#38BDF8",
+  "audio": {
+    "bgm": "ambient-tech.mp3",
+    "sfx": true
+  },
+  "wireframeHuman": {
+    "fbxFile": "squat.fbx",
+    "highlightZone": "core",
+    "startSec": 0,
+    "endSec": 6
+  },
+  "beats": [
+    {
+      "startSec": 0,
+      "endSec": 4,
+      "headline": "Same Lift. Completely Different Brace.",
+      "subtext": "360° rigid core wall · +15–40% IAP",
+      "callouts": ["10CM UNIFORM WIDTH", "SUEDE LEATHER"],
+      "cameraPreset": "hero-orbit",
+      "asset": "models/belt-10mm-red.glb"
+    },
+    {
+      "startSec": 4,
+      "endSec": 9,
+      "headline": "1-Second Matte Black Lever Lock",
+      "subtext": "Consistent tightness · zero prong struggle",
+      "callouts": ["MATTE BLACK LEVER", "ZERO SLIP"],
+      "cameraPreset": "macro-push",
+      "asset": "product/lever-buckle-closeup.png"
+    },
+    {
+      "startSec": 9,
+      "endSec": 15,
+      "headline": "Pick Your Exact Stiffness Level",
+      "subtext": "Wear slightly higher on deadlifts to clear hips",
+      "callouts": ["10MM = MORE FLEX", "13MM = MAX STIFFNESS"],
+      "cameraPreset": "split-compare",
+      "asset": "product/belt-10mm-red.png",
+      "compareAsset": "product/belt-13mm-black.png",
+      "compareLabels": ["10MM CRIMSON", "13MM SLATE"]
+    },
+    {
+      "startSec": 15,
+      "endSec": 20,
+      "headline": "Atlas Originals Lever Belt",
+      "subtext": "MAP Approved · GPA Compliant · Free Gear Bag",
+      "callouts": ["FREE GEAR BAG", "Measure at belly button · Check yellow basket"],
+      "cameraPreset": "side-sweep",
+      "asset": "product/gear-bag.png"
+    }
+  ]
+}
