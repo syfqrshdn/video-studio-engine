@@ -1,0 +1,59 @@
+{
+  "slug": "_template",
+  "durationSeconds": 18,
+  "theme": "cad-blueprint",
+  "audio": {
+    "bgm": "ambient-tech.mp3",
+    "sfx": true
+  },
+  "hookClip": {
+    "file": "hook.mp4",
+    "durationSec": 2.5
+  },
+  "wireframeHuman": {
+    "fbxFile": "squat.fbx",
+    "highlightZone": "core",
+    "startSec": 2.5,
+    "endSec": 7.5
+  },
+  "beats": [
+    {
+      "startSec": 0,
+      "endSec": 3.5,
+      "headline": "Stop Losing Brace Under Heavy Weight",
+      "subtext": "1-to-1 3D product breakdown · zero voiceover",
+      "callouts": ["360° RIGID WALL", "ZERO SLIP"],
+      "cameraPreset": "hero-orbit",
+      "asset": "models/hero.glb"
+    },
+    {
+      "startSec": 3.5,
+      "endSec": 8,
+      "headline": "Precision Engineered For Consistent Tension",
+      "subtext": "Switch themes anytime via project.json",
+      "callouts": ["CAD BLUEPRINT", "60FPS WEBGL"],
+      "cameraPreset": "macro-push",
+      "asset": "product/hero.png"
+    },
+    {
+      "startSec": 8,
+      "endSec": 13,
+      "headline": "Compare Options Side By Side",
+      "subtext": "Real cutouts or .glb scans only",
+      "callouts": ["OPTION A", "OPTION B"],
+      "cameraPreset": "split-compare",
+      "asset": "product/option-a.png",
+      "compareAsset": "product/option-b.png",
+      "compareLabels": ["10MM FLEX", "13MM STIFF"]
+    },
+    {
+      "startSec": 13,
+      "endSec": 18,
+      "headline": "Exact Yellow Basket Product Match",
+      "subtext": "Edit project.json · Tap Run Workflow on iPhone",
+      "callouts": ["SAFE ZONE VERIFIED", "CHECK YELLOW BASKET"],
+      "cameraPreset": "side-sweep",
+      "asset": "models/hero.glb"
+    }
+  ]
+}

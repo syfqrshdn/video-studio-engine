@@ -3,24 +3,32 @@ name: Render Trial (iPhone Cloud Renderer)
 on:
   workflow_dispatch:
     inputs:
-      composition_id:
-        description: "Remotion Composition ID (e.g. TemplateT01)"
-        required: true
-        type: string
-        default: "TemplateT01"
       project_slug:
-        description: "Project folder slug under src/projects/ (e.g. _template)"
+        description: "Product slug under public/projects/ (e.g. _template, atlas-lever-belt)"
         required: true
         type: string
         default: "_template"
-      trial_id:
-        description: "Trial identifier (e.g. t01, t02)"
+      render_mode:
+        description: "audit-sheet (fast 6-frame safe-zone check) or full-mp4 (audit sheet + clean 60fps MP4)"
         required: true
+        type: choice
+        default: "audit-sheet"
+        options:
+          - audit-sheet
+          - full-mp4
+      composition_id:
+        description: "Composition ID (default: UniversalProductVideo driven by project.json)"
+        required: false
         type: string
-        default: "t01"
+        default: "UniversalProductVideo"
+      trial_id:
+        description: "Trial label for artifact naming (default: universal)"
+        required: false
+        type: string
+        default: "universal"
       output_tier:
-        description: "Output tier (trial -> out/<slug>/trials/tXX.mp4, final -> out/<slug>/final/<slug>-final.mp4)"
-        required: true
+        description: "Output tier when render_mode=full-mp4 (trial or final)"
+        required: false
         type: choice
         default: "trial"
         options:
@@ -28,12 +36,12 @@ on:
           - final
 
 concurrency:
-  group: render-${{ inputs.project_slug }}-${{ inputs.trial_id }}-${{ inputs.output_tier }}
+  group: render-${{ inputs.project_slug }}-${{ inputs.trial_id || 'universal' }}-${{ inputs.render_mode }}
   cancel-in-progress: true
 
 jobs:
   render:
-    name: Render ${{ inputs.project_slug }} / ${{ inputs.trial_id }} (${{ inputs.output_tier }})
+    name: Render ${{ inputs.project_slug }} (${{ inputs.render_mode }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -80,21 +88,28 @@ jobs:
 
       - name: Render 6-frame safe-zone audit sheet
         run: |
+          COMP_ID="${{ inputs.composition_id || 'UniversalProductVideo' }}"
+          TRIAL_ID="${{ inputs.trial_id || 'universal' }}"
+          TIER="${{ inputs.output_tier || 'trial' }}"
           node scripts/render-trial.mjs \
             --slug "${{ inputs.project_slug }}" \
-            --trial "${{ inputs.trial_id }}" \
-            --comp "${{ inputs.composition_id }}" \
-            --tier "${{ inputs.output_tier }}" \
+            --trial "${TRIAL_ID}" \
+            --comp "${COMP_ID}" \
+            --tier "${TIER}" \
             --skip-typecheck \
             --only-audit
 
       - name: Render clean 1080x1920 60fps MP4
+        if: ${{ inputs.render_mode != 'audit-sheet' }}
         run: |
+          COMP_ID="${{ inputs.composition_id || 'UniversalProductVideo' }}"
+          TRIAL_ID="${{ inputs.trial_id || 'universal' }}"
+          TIER="${{ inputs.output_tier || 'trial' }}"
           node scripts/render-trial.mjs \
             --slug "${{ inputs.project_slug }}" \
-            --trial "${{ inputs.trial_id }}" \
-            --comp "${{ inputs.composition_id }}" \
-            --tier "${{ inputs.output_tier }}" \
+            --trial "${TRIAL_ID}" \
+            --comp "${COMP_ID}" \
+            --tier "${TIER}" \
             --skip-typecheck \
             --only-video
 
@@ -103,22 +118,38 @@ jobs:
         shell: bash
         run: |
           SLUG="${{ inputs.project_slug }}"
-          TRIAL="${{ inputs.trial_id }}"
-          TIER="${{ inputs.output_tier }}"
+          TRIAL="${{ inputs.trial_id || 'universal' }}"
+          TIER="${{ inputs.output_tier || 'trial' }}"
+          MODE="${{ inputs.render_mode || 'full-mp4' }}"
           AUDIT_PATH="out/${SLUG}/trials/${TRIAL}-audit-sheet.png"
-          if [ "${TIER}" = "final" ]; then
-            VIDEO_PATH="out/${SLUG}/final/${SLUG}-final.mp4"
-          else
-            VIDEO_PATH="out/${SLUG}/trials/${TRIAL}.mp4"
-          fi
           echo "audit_path=${AUDIT_PATH}" >> "$GITHUB_OUTPUT"
-          echo "video_path=${VIDEO_PATH}" >> "$GITHUB_OUTPUT"
-          ls -lh "${AUDIT_PATH}" "${VIDEO_PATH}"
+          echo "trial_id=${TRIAL}" >> "$GITHUB_OUTPUT"
+          if [ "${MODE}" != "audit-sheet" ]; then
+            if [ "${TIER}" = "final" ]; then
+              VIDEO_PATH="out/${SLUG}/final/${SLUG}-final.mp4"
+            else
+              VIDEO_PATH="out/${SLUG}/trials/${TRIAL}.mp4"
+            fi
+            echo "video_path=${VIDEO_PATH}" >> "$GITHUB_OUTPUT"
+            ls -lh "${AUDIT_PATH}" "${VIDEO_PATH}"
+          else
+            ls -lh "${AUDIT_PATH}"
+          fi
 
-      - name: Upload iPhone review artifact
+      - name: Upload iPhone audit sheet artifact
+        if: ${{ inputs.render_mode == 'audit-sheet' }}
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.project_slug }}-${{ inputs.trial_id }}-review
+          name: ${{ inputs.project_slug }}-${{ steps.paths.outputs.trial_id }}-audit-sheet
+          retention-days: 14
+          if-no-files-found: error
+          path: ${{ steps.paths.outputs.audit_path }}
+
+      - name: Upload iPhone full review artifact (MP4 + audit sheet)
+        if: ${{ inputs.render_mode != 'audit-sheet' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.project_slug }}-${{ steps.paths.outputs.trial_id }}-review
           retention-days: 14
           if-no-files-found: error
           path: |

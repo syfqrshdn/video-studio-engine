@@ -25,6 +25,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { cleanProductImage } from "./clean-image.mjs";
 
 const DEFAULT_SPACE_URL = "https://microsoft-trellis-2.hf.space";
 const IMAGE_EXTENSIONS = new Set([".png", ".webp", ".jpg", ".jpeg"]);
@@ -37,6 +38,7 @@ function parseArgs(argv) {
     spaceUrl: process.env.TRELLIS_SPACE_URL || DEFAULT_SPACE_URL,
     seed: 0,
     dryRun: false,
+    noClean: false,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -47,9 +49,10 @@ function parseArgs(argv) {
     else if (token === "--space-url") args.spaceUrl = (argv[++i] ?? "").trim();
     else if (token === "--seed") args.seed = Number(argv[++i] ?? "0");
     else if (token === "--dry-run") args.dryRun = true;
+    else if (token === "--no-clean") args.noClean = true;
     else if (token === "--help" || token === "-h") {
       console.log(
-        "Usage: HF_TOKEN=hf_xxx node scripts/image-to-3d.mjs --slug <slug> [--image <filename>] [--output <name.glb>] [--seed <n>] [--dry-run]",
+        "Usage: HF_TOKEN=hf_xxx node scripts/image-to-3d.mjs --slug <slug> [--image <filename>] [--output <name.glb>] [--seed <n>] [--no-clean] [--dry-run]",
       );
       process.exit(0);
     } else {
@@ -84,46 +87,49 @@ function requireHfToken() {
 }
 
 function resolveInputImage(slug, requestedImage) {
+  const cleanDir = path.join("public", "projects", slug, "product", "clean");
   const productDir = path.join("public", "projects", slug, "product");
-  if (!fs.existsSync(productDir)) {
-    throw new Error(
-      `Product directory not found: ${productDir}. Upload a clean product PNG into public/inbox/ and run sort-inbox first.`,
-    );
-  }
+  const rawDir = path.join("public", "projects", slug, "raw");
 
   if (requestedImage) {
-    const directPath = fs.existsSync(requestedImage)
-      ? requestedImage
-      : path.join(productDir, requestedImage);
-    if (!fs.existsSync(directPath)) {
-      throw new Error(
-        `Requested image not found: ${directPath}. Available files in ${productDir}: ${fs.readdirSync(productDir).join(", ")}`,
-      );
+    const candidates = [
+      requestedImage,
+      path.join(cleanDir, requestedImage),
+      path.join(productDir, requestedImage),
+      path.join(rawDir, requestedImage),
+    ];
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) return candidate;
     }
-    return directPath;
-  }
-
-  const candidates = fs
-    .readdirSync(productDir)
-    .filter((f) => IMAGE_EXTENSIONS.has(path.extname(f).toLowerCase()))
-    .sort((a, b) => a.localeCompare(b));
-
-  if (candidates.length === 0) {
     throw new Error(
-      `No product image (.png/.webp/.jpg) found in ${productDir}. Upload a clean isolated product photo first.`,
+      `Requested image "${requestedImage}" not found in product/clean/, product/, or raw/ for slug "${slug}".`,
     );
   }
 
-  // Prefer a primary single-product PNG over secondary duo/bag/closeup shots.
-  const score = (filename) => {
-    const lower = filename.toLowerCase();
-    let s = 0;
-    if (lower.endsWith(".png")) s += 20;
-    if (/(duo|bag|closeup|detail|box|pack)/.test(lower)) s -= 10;
-    return s;
-  };
-  candidates.sort((a, b) => score(b) - score(a) || a.localeCompare(b));
-  return path.join(productDir, candidates[0]);
+  const dirsToScan = [productDir, rawDir];
+  for (const dir of dirsToScan) {
+    if (!fs.existsSync(dir)) continue;
+    const candidates = fs
+      .readdirSync(dir)
+      .filter((f) => IMAGE_EXTENSIONS.has(path.extname(f).toLowerCase()))
+      .sort((a, b) => a.localeCompare(b));
+    if (candidates.length === 0) continue;
+
+    // Prefer a primary single-product PNG over secondary duo/bag/closeup shots.
+    const score = (filename) => {
+      const lower = filename.toLowerCase();
+      let s = 0;
+      if (lower.endsWith(".png")) s += 20;
+      if (/(duo|bag|closeup|detail|box|pack)/.test(lower)) s -= 10;
+      return s;
+    };
+    candidates.sort((a, b) => score(b) - score(a) || a.localeCompare(b));
+    return path.join(dir, candidates[0]);
+  }
+
+  throw new Error(
+    `No product image (.png/.webp/.jpg) found in ${productDir} or ${rawDir}. Upload a product photo into public/inbox/ first.`,
+  );
 }
 
 function guessMimeType(filePath) {
@@ -442,8 +448,8 @@ async function main() {
   const token = requireHfToken();
   const spaceUrl = args.spaceUrl.replace(/\/+$/, "");
 
-  const imagePath = resolveInputImage(args.slug, args.image);
-  const baseName = path.basename(imagePath, path.extname(imagePath));
+  const rawImagePath = resolveInputImage(args.slug, args.image);
+  const baseName = path.basename(rawImagePath, path.extname(rawImagePath));
   const outputFileName = args.output
     ? args.output.endsWith(".glb")
       ? args.output
@@ -459,7 +465,7 @@ async function main() {
 
   console.log("=== TRELLIS.2 Photo-to-3D Pipeline ===");
   console.log(`  Product slug : ${args.slug}`);
-  console.log(`  Input image  : ${imagePath}`);
+  console.log(`  Source image : ${rawImagePath}`);
   console.log(`  Output model : ${outputPath}`);
   console.log(`  Space URL    : ${spaceUrl}`);
 
@@ -468,13 +474,27 @@ async function main() {
     return;
   }
 
+  let uploadSourcePath = rawImagePath;
+  const alreadyClean = rawImagePath
+    .split(path.sep)
+    .join("/")
+    .includes("/product/clean/");
+  if (!args.noClean && !alreadyClean) {
+    const cleaned = await cleanProductImage({
+      inputPath: rawImagePath,
+      slug: args.slug,
+    });
+    uploadSourcePath = cleaned.outputPath;
+    console.log(`  Clean cutout : ${uploadSourcePath} (${cleaned.mode})`);
+  }
+
   const info = await fetchGradioInfo(spaceUrl, token);
   const namedEndpoints = info?.named_endpoints ?? {};
   console.log(
     `  Endpoints    : ${Object.keys(namedEndpoints).join(", ") || "(none)"}`,
   );
 
-  const fileData = await uploadImageToSpace(spaceUrl, token, imagePath);
+  const fileData = await uploadImageToSpace(spaceUrl, token, uploadSourcePath);
   const [primaryName, primaryDef] = selectPrimaryEndpoint(namedEndpoints);
   const { named, positional } = buildNamedAndPositionalInputs(
     primaryDef,

@@ -208,3 +208,92 @@ export type StyleKit = {
     readonly ComparisonFrame?: React.FC<ComparisonFrameProps>;
   };
 };
+
+/* ============================================================================
+ * Data-Driven Universal 3D Product Video Machine Schema (project.json)
+ * ========================================================================== */
+
+export const UniversalThemeIdSchema = z.enum([
+  "cad-blueprint",
+  "luxury-dark",
+  "clean-studio",
+  "warm-lifestyle",
+]);
+export type UniversalThemeId = z.infer<typeof UniversalThemeIdSchema>;
+
+export const UniversalCameraPresetSchema = z.enum([
+  "hero-orbit",
+  "macro-push",
+  "side-sweep",
+  "split-compare",
+]);
+export type UniversalCameraPreset = z.infer<typeof UniversalCameraPresetSchema>;
+
+export const UniversalHighlightZoneSchema = z.enum([
+  "core",
+  "back",
+  "knees",
+  "shoulders",
+]);
+export type UniversalHighlightZone = z.infer<typeof UniversalHighlightZoneSchema>;
+
+export const UniversalBeatSchema = z
+  .object({
+    startSec: z.number().min(0),
+    endSec: z.number().positive(),
+    headline: z.string().min(1).max(72),
+    subtext: z.string().max(80).optional(),
+    callouts: z.array(z.string().min(1).max(64)).max(4).optional(),
+    cameraPreset: UniversalCameraPresetSchema,
+    /** Real 1-to-1 asset path under public/projects/<slug>/ (e.g. "models/belt.glb" or "product/belt.png") */
+    asset: z.string().min(1),
+    /** Optional second 1-to-1 asset for split-compare beats */
+    compareAsset: z.string().min(1).optional(),
+    /** Optional labels for split-compare beats (e.g. ["10MM FLEX", "13MM STIFF"]) */
+    compareLabels: z.tuple([z.string(), z.string()]).optional(),
+  })
+  .refine((b) => b.endSec > b.startSec, {
+    message: "Beat endSec must be greater than startSec",
+  });
+
+export type UniversalBeat = z.infer<typeof UniversalBeatSchema>;
+
+export const UniversalProjectSchema = z.object({
+  slug: z.string().min(1),
+  durationSeconds: z.number().min(15).max(30),
+  theme: UniversalThemeIdSchema,
+  /** Optional hex accent override (otherwise uses the theme's signature accent) */
+  accentColor: z.string().min(4).max(24).optional(),
+  audio: z
+    .object({
+      bgm: z.string().optional(),
+      sfx: z.boolean().optional(),
+    })
+    .optional(),
+  hookClip: z
+    .object({
+      file: z.string().min(1),
+      durationSec: z.number().positive().max(10),
+    })
+    .optional(),
+  wireframeHuman: z
+    .object({
+      fbxFile: z.string().min(1),
+      highlightZone: UniversalHighlightZoneSchema.optional(),
+      startSec: z.number().min(0),
+      endSec: z.number().positive(),
+    })
+    .optional(),
+  beats: z.array(UniversalBeatSchema).min(1),
+});
+
+export type UniversalProjectConfig = z.infer<typeof UniversalProjectSchema>;
+
+export const UniversalVideoPropsSchema = z.object({
+  projectSlug: z.string().min(1),
+  showSafeZones: z.boolean(),
+  projectConfig: UniversalProjectSchema.optional(),
+});
+
+export type UniversalVideoProps = z.infer<typeof UniversalVideoPropsSchema>;
+

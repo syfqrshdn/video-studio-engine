@@ -17,8 +17,199 @@ import {
 } from "remotion";
 import * as THREE from "three";
 import { hasPublicAsset } from "./MediaStage";
+import type { UniversalCameraPreset, UniversalThemeId } from "./types";
 
-export type CameraMotionPreset = "orbit" | "push-in" | "parallax" | "turntable";
+export type CameraMotionPreset =
+  | "orbit"
+  | "push-in"
+  | "parallax"
+  | "turntable"
+  | UniversalCameraPreset;
+
+export type StudioThemePreset = {
+  readonly id: UniversalThemeId;
+  readonly backgroundColor: string;
+  readonly floorColor: string;
+  readonly floorRoughness: number;
+  readonly floorMetalness: number;
+  readonly showGrid: boolean;
+  readonly gridPrimary: string;
+  readonly gridSecondary: string;
+  readonly accentColor: string;
+  readonly secondaryAccentColor: string;
+  readonly ambientIntensity: number;
+  readonly hemiSky: string;
+  readonly hemiGround: string;
+  readonly hemiIntensity: number;
+  readonly keyColor: string;
+  readonly keyIntensity: number;
+  readonly rimColor: string;
+  readonly rimIntensity: number;
+  readonly shadowOpacity: number;
+  readonly showTelemetryRings: boolean;
+  readonly showLeaderLines: boolean;
+  readonly cutoutHaloOpacity: number;
+  /** Matching 2D safe-zone overlay tokens for UniversalProductVideo */
+  readonly ui: {
+    readonly isLight: boolean;
+    readonly surface: string;
+    readonly surfaceSolid: string;
+    readonly border: string;
+    readonly textPrimary: string;
+    readonly textSecondary: string;
+    readonly accent: string;
+    readonly accentText: string;
+    readonly pillBg: string;
+    readonly pillText: string;
+  };
+};
+
+export const STUDIO_THEMES: Record<UniversalThemeId, StudioThemePreset> = {
+  "cad-blueprint": {
+    id: "cad-blueprint",
+    backgroundColor: "#081121",
+    floorColor: "#0A1529",
+    floorRoughness: 0.85,
+    floorMetalness: 0.15,
+    showGrid: true,
+    gridPrimary: "#38BDF8",
+    gridSecondary: "#1D3254",
+    accentColor: "#38BDF8",
+    secondaryAccentColor: "#F8FAFC",
+    ambientIntensity: 0.65,
+    hemiSky: "#E0F2FE",
+    hemiGround: "#07101F",
+    hemiIntensity: 0.72,
+    keyColor: "#FFFFFF",
+    keyIntensity: 1.55,
+    rimColor: "#38BDF8",
+    rimIntensity: 1.3,
+    shadowOpacity: 0.55,
+    showTelemetryRings: true,
+    showLeaderLines: true,
+    cutoutHaloOpacity: 0.18,
+    ui: {
+      isLight: false,
+      surface: "rgba(9, 20, 40, 0.84)",
+      surfaceSolid: "#0D1D38",
+      border: "rgba(56, 189, 248, 0.45)",
+      textPrimary: "#F8FAFC",
+      textSecondary: "#94A3B8",
+      accent: "#38BDF8",
+      accentText: "#04111F",
+      pillBg: "rgba(56, 189, 248, 0.16)",
+      pillText: "#E0F2FE",
+    },
+  },
+  "luxury-dark": {
+    id: "luxury-dark",
+    backgroundColor: "#0D0E12",
+    floorColor: "#14161D",
+    floorRoughness: 0.24,
+    floorMetalness: 0.68,
+    showGrid: false,
+    gridPrimary: "#E2C275",
+    gridSecondary: "#232630",
+    accentColor: "#E2C275",
+    secondaryAccentColor: "#F4F4F5",
+    ambientIntensity: 0.52,
+    hemiSky: "#F8FAFC",
+    hemiGround: "#090A0D",
+    hemiIntensity: 0.55,
+    keyColor: "#FFFDF7",
+    keyIntensity: 1.75,
+    rimColor: "#E2C275",
+    rimIntensity: 1.45,
+    shadowOpacity: 0.62,
+    showTelemetryRings: true,
+    showLeaderLines: false,
+    cutoutHaloOpacity: 0.16,
+    ui: {
+      isLight: false,
+      surface: "rgba(18, 19, 24, 0.84)",
+      surfaceSolid: "#16181F",
+      border: "rgba(226, 194, 117, 0.42)",
+      textPrimary: "#FAF8F5",
+      textSecondary: "#A1A1AA",
+      accent: "#E2C275",
+      accentText: "#12100B",
+      pillBg: "rgba(226, 194, 117, 0.15)",
+      pillText: "#F7E7BE",
+    },
+  },
+  "clean-studio": {
+    id: "clean-studio",
+    backgroundColor: "#F5F5F2",
+    floorColor: "#EFEFE9",
+    floorRoughness: 0.92,
+    floorMetalness: 0.04,
+    showGrid: false,
+    gridPrimary: "#D4D4D8",
+    gridSecondary: "#E4E4E7",
+    accentColor: "#111215",
+    secondaryAccentColor: "#71717A",
+    ambientIntensity: 1.05,
+    hemiSky: "#FFFFFF",
+    hemiGround: "#E7E5E4",
+    hemiIntensity: 0.95,
+    keyColor: "#FFFFFF",
+    keyIntensity: 1.25,
+    rimColor: "#E4E4E7",
+    rimIntensity: 0.75,
+    shadowOpacity: 0.34,
+    showTelemetryRings: false,
+    showLeaderLines: false,
+    cutoutHaloOpacity: 0,
+    ui: {
+      isLight: true,
+      surface: "rgba(255, 255, 255, 0.90)",
+      surfaceSolid: "#FFFFFF",
+      border: "rgba(17, 18, 21, 0.18)",
+      textPrimary: "#111215",
+      textSecondary: "#52525B",
+      accent: "#111215",
+      accentText: "#FFFFFF",
+      pillBg: "rgba(17, 18, 21, 0.07)",
+      pillText: "#111215",
+    },
+  },
+  "warm-lifestyle": {
+    id: "warm-lifestyle",
+    backgroundColor: "#EDE3D5",
+    floorColor: "#E5D8C6",
+    floorRoughness: 0.88,
+    floorMetalness: 0.05,
+    showGrid: false,
+    gridPrimary: "#C86D4B",
+    gridSecondary: "#D9C7B0",
+    accentColor: "#C86D4B",
+    secondaryAccentColor: "#4A3B31",
+    ambientIntensity: 0.95,
+    hemiSky: "#FFF8EB",
+    hemiGround: "#D6C3AC",
+    hemiIntensity: 0.88,
+    keyColor: "#FFF1D0",
+    keyIntensity: 1.4,
+    rimColor: "#F5C28B",
+    rimIntensity: 0.95,
+    shadowOpacity: 0.38,
+    showTelemetryRings: false,
+    showLeaderLines: false,
+    cutoutHaloOpacity: 0,
+    ui: {
+      isLight: true,
+      surface: "rgba(250, 246, 240, 0.90)",
+      surfaceSolid: "#FAF6F0",
+      border: "rgba(74, 59, 49, 0.22)",
+      textPrimary: "#1F1A17",
+      textSecondary: "#63554B",
+      accent: "#C86D4B",
+      accentText: "#FFFFFF",
+      pillBg: "rgba(200, 109, 75, 0.14)",
+      pillText: "#7C351B",
+    },
+  },
+};
 
 export type Product3DStageProps = {
   /**
@@ -38,27 +229,36 @@ export type Product3DStageProps = {
    */
   readonly cutoutPath?: string;
   /**
+   * Optional second real product asset (.png or .glb) for `split-compare` beats.
+   */
+  readonly compareCutoutPath?: string;
+  readonly compareModelPath?: string;
+  /**
    * Set true if the operator rejects a generated .glb mesh during audit-sheet
    * review to immediately force the 1-to-1 2.5D real .png cutout fallback.
    */
   readonly forceCutoutFallback?: boolean;
+  /** Visual studio theme preset (default: "cad-blueprint"). */
+  readonly theme?: UniversalThemeId;
   /** Label shown only if neither a .glb model nor a .png cutout is present yet. */
   readonly slotLabel?: string;
-  /** Studio backdrop color (default: deep dark navy/charcoal). */
+  /** Optional backdrop color override (defaults to active theme). */
   readonly backgroundColor?: string;
-  /** Configurable product accent color for rim light, CAD rings, and leader lines. */
+  /** Optional accent color override (defaults to active theme). */
   readonly accentColor?: string;
-  /** Secondary subtle studio highlight color. */
+  /** Optional secondary highlight color override (defaults to active theme). */
   readonly secondaryAccentColor?: string;
   /** Deterministic frame-driven camera behavior. */
   readonly cameraMotion?: CameraMotionPreset;
-  /** Whether to render animated 3D callout rings & leader lines around the product. */
+  /** Whether to render animated 3D callout rings & leader lines (defaults to active theme). */
   readonly showCalloutAccents?: boolean;
   /** Uniform target size in Three.js world units for auto-scaled .glb or .png. */
   readonly targetSize?: number;
   /** Optional explicit width/height override (defaults to composition width/height). */
   readonly width?: number;
   readonly height?: number;
+  /** Optional child 3D elements inside ThreeCanvas (e.g. <WireframeHuman />). */
+  readonly children?: React.ReactNode;
 };
 
 const normalizePublicPath = (p: string): string => p.replace(/^\/+/, "");
@@ -118,24 +318,29 @@ const DeterministicCameraRig: React.FC<{
     let radius = 5.8;
     let camY = 1.05;
 
-    if (motion === "push-in") {
+    if (motion === "push-in" || motion === "macro-push") {
       azimuth = interpolate(t, [0, 1], [-0.14, 0.14]);
-      radius = interpolate(t, [0, 1], [6.4, 4.85]);
-      camY = interpolate(t, [0, 1], [1.35, 0.85]);
-    } else if (motion === "parallax") {
-      azimuth = interpolate(t, [0, 1], [-0.24, 0.24]);
-      radius = interpolate(t, [0, 1], [5.85, 5.1]);
-      camY = interpolate(t, [0, 1], [1.15, 0.88]);
+      radius = interpolate(t, [0, 1], [6.35, 4.45]);
+      camY = interpolate(t, [0, 1], [1.28, 0.68]);
+    } else if (motion === "parallax" || motion === "side-sweep") {
+      const sweepMax = is25D ? 0.25 : 0.48;
+      azimuth = interpolate(t, [0, 1], [-sweepMax, sweepMax]);
+      radius = interpolate(t, [0, 1], [5.85, 5.15]);
+      camY = interpolate(t, [0, 1], [0.92, 1.12]);
+    } else if (motion === "split-compare") {
+      azimuth = interpolate(t, [0, 1], [-0.12, 0.12]);
+      radius = interpolate(t, [0, 1], [6.35, 5.8]);
+      camY = interpolate(t, [0, 1], [1.05, 0.92]);
     } else if (motion === "turntable") {
       azimuth = 0;
       radius = interpolate(t, [0, 1], [5.7, 5.2]);
       camY = 1.0;
     } else {
-      // "orbit": wider sweep for full 3D .glb, safe front-facing parallax sweep for 2.5D .png
-      const maxAngle = is25D ? 0.26 : 0.62;
+      // "orbit" / "hero-orbit"
+      const maxAngle = is25D ? 0.26 : 0.64;
       azimuth = interpolate(t, [0, 1], [-maxAngle, maxAngle]);
-      radius = interpolate(t, [0, 1], [6.1, 5.0]);
-      camY = interpolate(t, [0, 1], [1.28, 0.85]);
+      radius = interpolate(t, [0, 1], [6.1, 4.95]);
+      camY = interpolate(t, [0, 1], [1.28, 0.84]);
     }
 
     const camX = Math.sin(azimuth) * radius;
@@ -157,7 +362,8 @@ const GlbProductModel: React.FC<{
   readonly src: string;
   readonly targetSize: number;
   readonly motion: CameraMotionPreset;
-}> = ({ src, targetSize, motion }) => {
+  readonly positionX?: number;
+}> = ({ src, targetSize, motion, positionX = 0 }) => {
   const frame = useCurrentFrame();
   const { durationInFrames, fps } = useVideoConfig();
   const gltf = useGLTF(src);
@@ -194,11 +400,13 @@ const GlbProductModel: React.FC<{
   const rotationY =
     motion === "turntable"
       ? interpolate(frame, [0, endFrame], [0, Math.PI * 2])
-      : interpolate(frame, [0, endFrame], [-0.28, 0.32]);
+      : motion === "hero-orbit" || motion === "orbit"
+        ? interpolate(frame, [0, endFrame], [-0.32, 0.42])
+        : interpolate(frame, [0, endFrame], [-0.18, 0.22]);
   const floatY = Math.sin((frame / fps) * Math.PI * 1.1) * 0.06 + 0.12;
 
   return (
-    <group position={[0, floatY, 0]} rotation={[0, rotationY, 0]}>
+    <group position={[positionX, floatY, 0]} rotation={[0, rotationY, 0]}>
       <primitive object={normalizedScene} />
     </group>
   );
@@ -213,7 +421,16 @@ const CutoutProductPlane: React.FC<{
   readonly targetSize: number;
   readonly motion: CameraMotionPreset;
   readonly accentColor: string;
-}> = ({ src, targetSize, motion, accentColor }) => {
+  readonly haloOpacity: number;
+  readonly positionX?: number;
+}> = ({
+  src,
+  targetSize,
+  motion,
+  accentColor,
+  haloOpacity,
+  positionX = 0,
+}) => {
   const frame = useCurrentFrame();
   const { durationInFrames, fps } = useVideoConfig();
 
@@ -284,34 +501,40 @@ const CutoutProductPlane: React.FC<{
   const swayY =
     motion === "turntable"
       ? interpolate(frame, [0, endFrame], [-0.18, 0.18])
-      : interpolate(frame, [0, endFrame], [-0.1, 0.1]);
-  const floatY = Math.sin((frame / fps) * Math.PI * 1.05) * 0.065 + 0.15;
+      : motion === "split-compare"
+        ? interpolate(frame, [0, endFrame], [-0.06, 0.06])
+        : interpolate(frame, [0, endFrame], [-0.1, 0.1]);
+  const floatY = Math.sin((frame / fps) * Math.PI * 1.05) * 0.065 + 0.14;
 
   if (!loaded) {
     return null;
   }
 
   return (
-    <group position={[0, floatY, 0]} rotation={[0, swayY, 0]}>
-      {/* Soft luminous studio halo behind dark product cutouts for crisp edge separation */}
-      <mesh position={[0, 0, -0.18]}>
-        <circleGeometry args={[Math.max(loaded.width, loaded.height) * 0.62, 48]} />
-        <meshBasicMaterial
-          color={accentColor}
-          transparent
-          opacity={0.14}
-          depthWrite={false}
-        />
-      </mesh>
-      <mesh position={[0, 0, -0.12]}>
-        <circleGeometry args={[Math.max(loaded.width, loaded.height) * 0.44, 48]} />
-        <meshBasicMaterial
-          color="#FFFFFF"
-          transparent
-          opacity={0.16}
-          depthWrite={false}
-        />
-      </mesh>
+    <group position={[positionX, floatY, 0]} rotation={[0, swayY, 0]}>
+      {/* Soft luminous studio halo behind dark product cutouts on dark themes */}
+      {haloOpacity > 0 ? (
+        <>
+          <mesh position={[0, 0, -0.18]}>
+            <circleGeometry args={[Math.max(loaded.width, loaded.height) * 0.62, 48]} />
+            <meshBasicMaterial
+              color={accentColor}
+              transparent
+              opacity={haloOpacity * 0.78}
+              depthWrite={false}
+            />
+          </mesh>
+          <mesh position={[0, 0, -0.12]}>
+            <circleGeometry args={[Math.max(loaded.width, loaded.height) * 0.44, 48]} />
+            <meshBasicMaterial
+              color="#FFFFFF"
+              transparent
+              opacity={haloOpacity}
+              depthWrite={false}
+            />
+          </mesh>
+        </>
+      ) : null}
 
       {/* Authentic 1-to-1 product cutout plane (toneMapped=false preserves true photo color) */}
       <mesh castShadow>
@@ -330,14 +553,20 @@ const CutoutProductPlane: React.FC<{
 
 /**
  * Procedural 3D studio environment ONLY:
- * CAD perspective floor grid, stage base rings, and animated 3D callout leader lines.
- * NEVER fabricates a product out of primitive shapes.
+ * Floor cyclorama, optional CAD perspective grid, telemetry base rings, and
+ * animated 3D callout leader lines. NEVER fabricates a sellable product.
  */
 const StudioStageAccents: React.FC<{
+  readonly themePreset: StudioThemePreset;
   readonly accentColor: string;
   readonly secondaryAccentColor: string;
   readonly showCalloutAccents: boolean;
-}> = ({ accentColor, secondaryAccentColor, showCalloutAccents }) => {
+}> = ({
+  themePreset,
+  accentColor,
+  secondaryAccentColor,
+  showCalloutAccents,
+}) => {
   const frame = useCurrentFrame();
   const { durationInFrames } = useVideoConfig();
   const endFrame = Math.max(1, durationInFrames - 1);
@@ -400,39 +629,57 @@ const StudioStageAccents: React.FC<{
 
   return (
     <group>
-      {/* 3D CAD perspective floor grid */}
-      <gridHelper
-        args={[26, 26, accentColor, "#1B2A44"]}
-        position={[0, -1.38, 0]}
-      />
+      {/* Seamless studio floor (matte cyclorama or subtle reflective luxury floor) */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -1.4, 0]} receiveShadow>
+        <planeGeometry args={[36, 36]} />
+        <meshStandardMaterial
+          color={themePreset.floorColor}
+          roughness={themePreset.floorRoughness}
+          metalness={themePreset.floorMetalness}
+        />
+      </mesh>
+
+      {/* 3D CAD perspective floor grid (enabled for cad-blueprint) */}
+      {themePreset.showGrid ? (
+        <gridHelper
+          args={[26, 26, accentColor, themePreset.gridSecondary]}
+          position={[0, -1.38, 0]}
+        />
+      ) : null}
 
       {/* Subtle floating floor contact shadow disc */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -1.36, 0]}>
         <circleGeometry args={[1.65, 48]} />
-        <meshBasicMaterial color="#02050B" transparent opacity={0.55} />
+        <meshBasicMaterial
+          color="#02050B"
+          transparent
+          opacity={themePreset.ui.isLight ? 0.12 : 0.48}
+        />
       </mesh>
 
-      {/* Animated CAD telemetry floor rings */}
-      <group position={[0, -1.34, 0]}>
-        <mesh rotation={[-Math.PI / 2, 0, outerRingRot]}>
-          <ringGeometry args={[1.72, 1.76, 72]} />
-          <meshBasicMaterial
-            color={accentColor}
-            transparent
-            opacity={0.55}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
-        <mesh rotation={[-Math.PI / 2, 0, innerRingRot]}>
-          <ringGeometry args={[1.28, 1.31, 64, 1, 0, Math.PI * 1.45]} />
-          <meshBasicMaterial
-            color={secondaryAccentColor}
-            transparent
-            opacity={0.45}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
-      </group>
+      {/* Animated telemetry / luxury halo rings on floor */}
+      {themePreset.showTelemetryRings ? (
+        <group position={[0, -1.34, 0]}>
+          <mesh rotation={[-Math.PI / 2, 0, outerRingRot]}>
+            <ringGeometry args={[1.72, 1.755, 72]} />
+            <meshBasicMaterial
+              color={accentColor}
+              transparent
+              opacity={themePreset.id === "luxury-dark" ? 0.35 : 0.55}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+          <mesh rotation={[-Math.PI / 2, 0, innerRingRot]}>
+            <ringGeometry args={[1.28, 1.308, 64, 1, 0, Math.PI * 1.45]} />
+            <meshBasicMaterial
+              color={secondaryAccentColor}
+              transparent
+              opacity={themePreset.id === "luxury-dark" ? 0.25 : 0.45}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+        </group>
+      ) : null}
 
       {/* Animated 3D accent callout rings & leader lines */}
       {showCalloutAccents ? (
@@ -442,7 +689,7 @@ const StudioStageAccents: React.FC<{
             rotation={[0.25, outerRingRot * 0.4, 0]}
           >
             <torusGeometry args={[1.92, 0.012, 16, 96]} />
-            <meshBasicMaterial color={accentColor} transparent opacity={0.34} />
+            <meshBasicMaterial color={accentColor} transparent opacity={0.32} />
           </mesh>
 
           {leaderReveal > 0.04 ? (
@@ -481,24 +728,26 @@ const StudioStageAccents: React.FC<{
 /**
  * Reusable 1-to-1 3D Product Video Stage powered by @remotion/three.
  *
- * Strictly enforces 1-to-1 product accuracy:
+ * Supports 4 built-in studio themes (`cad-blueprint`, `luxury-dark`,
+ * `clean-studio`, `warm-lifestyle`) and strictly enforces 1-to-1 product fidelity:
  *   1. Real .glb/.gltf model (public/projects/<slug>/models/*.glb) via useGLTF
  *   2. Real 2.5D transparent .png cutout plane (public/projects/<slug>/product/*.png)
  *   Never constructs a fake product out of Three.js primitives.
  */
-export const Product3DStage: React.FC<
-  Product3DStageProps & { readonly children?: React.ReactNode }
-> = ({
+export const Product3DStage: React.FC<Product3DStageProps> = ({
   projectSlug,
   modelPath,
   cutoutPath,
+  compareCutoutPath,
+  compareModelPath,
   forceCutoutFallback = false,
+  theme = "cad-blueprint",
   slotLabel = "UPLOAD REAL .GLB OR .PNG CUTOUT",
-  backgroundColor = "#080E1A",
-  accentColor = "#38BDF8",
-  secondaryAccentColor = "#F8FAFC",
+  backgroundColor: bgOverride,
+  accentColor: accentOverride,
+  secondaryAccentColor: secondaryOverride,
   cameraMotion = "orbit",
-  showCalloutAccents = true,
+  showCalloutAccents: calloutsOverride,
   targetSize = 2.6,
   width: widthOverride,
   height: heightOverride,
@@ -508,11 +757,31 @@ export const Product3DStage: React.FC<
   const canvasWidth = widthOverride ?? compWidth;
   const canvasHeight = heightOverride ?? compHeight;
 
+  const themePreset = STUDIO_THEMES[theme];
+  const backgroundColor = bgOverride ?? themePreset.backgroundColor;
+  const accentColor = accentOverride ?? themePreset.accentColor;
+  const secondaryAccentColor = secondaryOverride ?? themePreset.secondaryAccentColor;
+  const showCalloutAccents = calloutsOverride ?? themePreset.showLeaderLines;
+
   const resolvedModelPath = forceCutoutFallback
     ? null
     : resolveProductModelPath(projectSlug, modelPath);
   const hasCutout = !resolvedModelPath && hasPublicAsset(cutoutPath);
+
+  const isSplitCompare =
+    cameraMotion === "split-compare" &&
+    (hasPublicAsset(compareModelPath) || hasPublicAsset(compareCutoutPath));
+  const resolvedCompareModel =
+    !forceCutoutFallback && compareModelPath && hasPublicAsset(compareModelPath)
+      ? compareModelPath
+      : null;
+  const hasCompareCutout =
+    !resolvedCompareModel && hasPublicAsset(compareCutoutPath);
+
   const is25D = !resolvedModelPath;
+  const primaryOffsetX = isSplitCompare ? -1.05 : 0;
+  const compareOffsetX = 1.05;
+  const effectiveSize = isSplitCompare ? targetSize * 0.64 : targetSize;
 
   return (
     <AbsoluteFill style={{ backgroundColor }}>
@@ -533,39 +802,46 @@ export const Product3DStage: React.FC<
 
         <DeterministicCameraRig motion={cameraMotion} is25D={is25D} />
 
-        {/* Deterministic studio 3-point + rim lighting (zero remote HDRI downloads) */}
-        <ambientLight intensity={0.65} />
-        <hemisphereLight args={["#E2E8F0", "#0A1224", 0.7]} />
+        {/* Theme-calibrated 3-point + soft-box rim studio lighting (zero remote HDRI fetches) */}
+        <ambientLight intensity={themePreset.ambientIntensity} />
+        <hemisphereLight
+          args={[
+            themePreset.hemiSky,
+            themePreset.hemiGround,
+            themePreset.hemiIntensity,
+          ]}
+        />
         <directionalLight
           position={[4, 6, 5]}
-          intensity={1.55}
-          color="#FFFFFF"
+          intensity={themePreset.keyIntensity}
+          color={themePreset.keyColor}
           castShadow
         />
         <directionalLight
           position={[-4.5, 3, -3.5]}
-          intensity={1.25}
+          intensity={themePreset.rimIntensity}
           color={accentColor}
         />
         <pointLight
           position={[0, -0.5, 3.2]}
-          intensity={0.55}
+          intensity={themePreset.ui.isLight ? 0.35 : 0.6}
           color={secondaryAccentColor}
         />
 
-        {/* Procedural 3D CAD studio floor, rings, and leader lines (non-product only) */}
+        {/* Procedural 3D studio environment (non-product only) */}
         <StudioStageAccents
+          themePreset={themePreset}
           accentColor={accentColor}
           secondaryAccentColor={secondaryAccentColor}
           showCalloutAccents={showCalloutAccents}
         />
 
-        {/* Baked 1-frame contact shadow catcher (deterministic, no per-frame useFrame flicker) */}
+        {/* Baked 1-frame contact shadow catcher (deterministic, no per-frame flicker) */}
         <ContactShadows
           position={[0, -1.35, 0]}
-          opacity={0.52}
+          opacity={themePreset.shadowOpacity}
           scale={7.5}
-          blur={2.4}
+          blur={2.5}
           far={4}
           frames={1}
           resolution={256}
@@ -580,16 +856,39 @@ export const Product3DStage: React.FC<
           {resolvedModelPath ? (
             <GlbProductModel
               src={toAssetUrl(resolvedModelPath)}
-              targetSize={targetSize}
+              targetSize={effectiveSize}
               motion={cameraMotion}
+              positionX={primaryOffsetX}
             />
           ) : hasCutout && cutoutPath ? (
             <CutoutProductPlane
               src={toAssetUrl(cutoutPath)}
-              targetSize={targetSize}
+              targetSize={effectiveSize}
               motion={cameraMotion}
               accentColor={accentColor}
+              haloOpacity={themePreset.cutoutHaloOpacity}
+              positionX={primaryOffsetX}
             />
+          ) : null}
+
+          {isSplitCompare ? (
+            resolvedCompareModel ? (
+              <GlbProductModel
+                src={toAssetUrl(resolvedCompareModel)}
+                targetSize={effectiveSize}
+                motion={cameraMotion}
+                positionX={compareOffsetX}
+              />
+            ) : hasCompareCutout && compareCutoutPath ? (
+              <CutoutProductPlane
+                src={toAssetUrl(compareCutoutPath)}
+                targetSize={effectiveSize}
+                motion={cameraMotion}
+                accentColor={accentColor}
+                haloOpacity={themePreset.cutoutHaloOpacity}
+                positionX={compareOffsetX}
+              />
+            ) : null
           ) : null}
         </Suspense>
       </ThreeCanvas>
@@ -605,20 +904,26 @@ export const Product3DStage: React.FC<
         >
           <div
             style={{
-              backgroundColor: "rgba(8, 14, 26, 0.86)",
+              backgroundColor: themePreset.ui.surface,
               border: `2px dashed ${accentColor}`,
               borderRadius: 20,
               padding: "24px 32px",
               maxWidth: 680,
               textAlign: "center",
-              color: "#F8FAFC",
+              color: themePreset.ui.textPrimary,
               fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
             }}
           >
             <div style={{ fontSize: 26, fontWeight: 700, color: accentColor }}>
               {slotLabel}
             </div>
-            <div style={{ marginTop: 10, fontSize: 19, color: "#CBD5E1" }}>
+            <div
+              style={{
+                marginTop: 10,
+                fontSize: 19,
+                color: themePreset.ui.textSecondary,
+              }}
+            >
               Drop real .glb into public/projects/{projectSlug ?? "<slug>"}/models/ or real .png into product/
             </div>
           </div>
