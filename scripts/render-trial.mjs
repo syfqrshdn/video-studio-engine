@@ -133,138 +133,68 @@ function computeSixAuditFrames(durationInFrames) {
   return frames;
 }
 
-function findFontFile() {
-  const candidates = [
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-    "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-  ];
-  return candidates.find((p) => fs.existsSync(p)) ?? null;
-}
-
-function buildAuditContactSheet({ compId, slug, trial, meta, outDir }) {
+function buildAuditContactSheet({ compId, trial, meta, outDir }) {
   const frames = computeSixAuditFrames(meta.durationInFrames);
-  const tmpDir = path.join(outDir, `.tmp-${trial}-audit-frames`);
+  const tmpDir = path.join(outDir, `tmp-${trial}-audit-frames`);
+  fs.mkdirSync(outDir, { recursive: true });
   fs.rmSync(tmpDir, { recursive: true, force: true });
   fs.mkdirSync(tmpDir, { recursive: true });
 
   console.log(
-    `\nCapturing 6 safe-zone audit frames for ${compId} (${meta.durationInFrames}f @ ${meta.fps}fps): [${frames.join(", ")}]`,
+    `\nCapturing 6 safe-zone audit stills for ${compId} (${meta.durationInFrames}f @ ${meta.fps}fps): [${frames.join(", ")}]`,
   );
 
-  // Render all 6 frames in one Remotion invocation for speed.
-  // Use unique frames list so Remotion writes one file per frame index.
-  const uniqueFrames = [...new Set(frames)];
-  runCommand("npx", [
-    "remotion",
-    "render",
-    ENTRY_POINT,
-    compId,
-    tmpDir,
-    `--frames=${uniqueFrames.join(",")}`,
-    "--image-format=png",
-    `--props=${JSON.stringify({ showSafeZones: true })}`,
-  ]);
-
-  const renderedPngs = fs
-    .readdirSync(tmpDir)
-    .filter((f) => f.endsWith(".png"))
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-
-  if (renderedPngs.length < uniqueFrames.length) {
-    throw new Error(
-      `Expected ${uniqueFrames.length} audit PNGs in ${tmpDir}, found ${renderedPngs.length}.`,
+  // Render each of the 6 evenly spaced checkpoint frames with `remotion still`.
+  // SafeZoneGuide burns the exact frame/timestamp HUD pill into every frame when showSafeZones=true.
+  const renderedByFrame = new Map();
+  for (let i = 0; i < frames.length; i += 1) {
+    const frameNum = frames[i];
+    const stillPath = path.join(
+      tmpDir,
+      `frame-${String(i + 1).padStart(2, "0")}.png`,
     );
-  }
 
-  // Map each frame index to its rendered PNG path
-  const frameToPath = new Map();
-  uniqueFrames.forEach((frameNum, idx) => {
-    frameToPath.set(frameNum, path.join(tmpDir, renderedPngs[idx]));
-  });
-  const orderedPaths = frames.map((f) => frameToPath.get(f));
+    if (renderedByFrame.has(frameNum)) {
+      fs.copyFileSync(renderedByFrame.get(frameNum), stillPath);
+      continue;
+    }
+
+    runCommand("npx", [
+      "remotion",
+      "still",
+      ENTRY_POINT,
+      compId,
+      stillPath,
+      `--frame=${frameNum}`,
+      `--props=${JSON.stringify({ showSafeZones: true })}`,
+    ]);
+
+    if (!fs.existsSync(stillPath)) {
+      throw new Error(
+        `Expected rendered still at ${stillPath} for frame ${frameNum}, but file was not created.`,
+      );
+    }
+    renderedByFrame.set(frameNum, stillPath);
+  }
 
   const sheetPath = path.join(outDir, `${trial}-audit-sheet.png`);
   const ffmpeg = resolveFfmpeg();
-  const fontFile = findFontFile();
 
-  // Tile 6 portrait frames into a crisp 3x2 grid (each tile 540x960 + dark gutter + header strip -> 1680x2060)
-  // High-resolution enough to pinch-zoom safe zones sharply on an iPhone screen.
-  const tileW = 540;
-  const tileH = 960;
-  const headerH = 56;
-  const pad = 16;
-
-  const inputArgs = [];
-  for (const p of orderedPaths) {
-    inputArgs.push("-i", p);
-  }
-
-  const buildFilterGraph = (withDrawtext) => {
-    const chains = [];
-    for (let i = 0; i < 6; i += 1) {
-      const fNum = frames[i];
-      const sec = (fNum / meta.fps).toFixed(2);
-      const label = `F${String(fNum).padStart(3, "0")}  (${sec}s)`;
-      const base = `[${i}:v]scale=${tileW}:${tileH}:flags=lanczos,pad=${tileW + pad * 2}:${tileH + headerH + pad * 2}:${pad}:${headerH + pad}:color=#0B0F17`;
-      if (withDrawtext && fontFile) {
-        const safeText = label.replace(/:/g, "\\:");
-        chains.push(
-          `${base},drawtext=fontfile='${fontFile}':text='${safeText}':fontcolor=#F8FAFC:fontsize=28:x=(w-text_w)/2:y=18[v${i}]`,
-        );
-      } else {
-        chains.push(`${base}[v${i}]`);
-      }
-    }
-    chains.push(`[v0][v1][v2]hstack=inputs=3[top]`);
-    chains.push(`[v3][v4][v5]hstack=inputs=3[bot]`);
-    chains.push(`[top][bot]vstack=inputs=2[grid]`);
-    if (withDrawtext && fontFile) {
-      const banner = `${slug} / ${trial} / ${compId}  |  1080x1920 @ ${meta.fps}fps (${meta.durationInFrames}f)  |  SAFE ZONE AUDIT`.replace(
-        /:/g,
-        "\\:",
-      );
-      chains.push(
-        `[grid]pad=iw:ih+72:0:72:color=#060910,drawtext=fontfile='${fontFile}':text='${banner}':fontcolor=#38BDF8:fontsize=28:x=(w-text_w)/2:y=22[out]`,
-      );
-    } else {
-      chains.push(`[grid]pad=iw:ih+24:0:12:color=#060910[out]`);
-    }
-    return chains.join(";");
-  };
-
-  try {
-    runCommand(ffmpeg.cmd, [
-      ...ffmpeg.prefix,
-      "-y",
-      ...inputArgs,
-      "-filter_complex",
-      buildFilterGraph(Boolean(fontFile)),
-      "-map",
-      "[out]",
-      "-frames:v",
-      "1",
-      sheetPath,
-    ]);
-  } catch (err) {
-    if (!fontFile) throw err;
-    console.warn(
-      "FFmpeg drawtext failed; retrying 3x2 audit sheet without drawtext (HUD frame numbers are already burned into SafeZoneGuide).",
-    );
-    runCommand(ffmpeg.cmd, [
-      ...ffmpeg.prefix,
-      "-y",
-      ...inputArgs,
-      "-filter_complex",
-      buildFilterGraph(false),
-      "-map",
-      "[out]",
-      "-frames:v",
-      "1",
-      sheetPath,
-    ]);
-  }
+  // Stitch the 6 portrait stills into one crisp 3x2 contact sheet (1700x1984)
+  // using FFmpeg's built-in `tile=3x2` filter (no drawtext/system-font dependency).
+  runCommand(ffmpeg.cmd, [
+    ...ffmpeg.prefix,
+    "-y",
+    "-start_number",
+    "1",
+    "-i",
+    path.join(tmpDir, "frame-%02d.png"),
+    "-vf",
+    "scale=540:960:flags=lanczos,tile=3x2:padding=16:margin=24:color=0x0B0F17",
+    "-frames:v",
+    "1",
+    sheetPath,
+  ]);
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
   console.log(`\n✓ Audit contact sheet ready: ${sheetPath}`);
@@ -339,7 +269,6 @@ function main() {
   if (shouldAudit) {
     buildAuditContactSheet({
       compId: args.comp,
-      slug: args.slug,
       trial: args.trial,
       meta,
       outDir: trialsOutDir,
