@@ -19,33 +19,33 @@ export const ProofBeatSchema = z.object({
   id: z.string().min(1),
   eyebrow: z.string().min(1).max(32),
   headline: z.string().min(1).max(64),
-  calloutLabel: z.string().min(1).max(28),
-  calloutValue: z.string().min(1).max(28),
+  calloutLabel: z.string().min(1).max(48),
+  calloutValue: z.string().min(1).max(36),
   metricValue: z.string().min(1).max(20),
-  metricLabel: z.string().min(1).max(32),
+  metricLabel: z.string().min(1).max(40),
 });
 
 export const CopySchema = z.object({
   productName: z.string().min(1).max(48),
-  categoryTag: z.string().min(1).max(28),
+  categoryTag: z.string().min(1).max(32),
   hook: z.object({
-    eyebrow: z.string().min(1).max(32),
-    headline: z.string().min(1).max(64),
-    highlightWord: z.string().min(1).max(24).optional(),
-    subline: z.string().min(1).max(56),
+    eyebrow: z.string().min(1).max(36),
+    headline: z.string().min(1).max(72),
+    highlightWord: z.string().min(1).max(32).optional(),
+    subline: z.string().min(1).max(64),
   }),
   proofBeats: z.array(ProofBeatSchema).min(1).max(6),
   comparison: z
     .object({
-      leftLabel: z.string().min(1).max(24),
-      rightLabel: z.string().min(1).max(24),
-      verdictBadge: z.string().min(1).max(28),
+      leftLabel: z.string().min(1).max(28),
+      rightLabel: z.string().min(1).max(28),
+      verdictBadge: z.string().min(1).max(32),
     })
     .optional(),
   cta: z.object({
     headline: z.string().min(1).max(56),
-    subline: z.string().min(1).max(56),
-    pillText: z.string().min(1).max(32),
+    subline: z.string().min(1).max(64),
+    pillText: z.string().min(1).max(64),
   }),
 });
 

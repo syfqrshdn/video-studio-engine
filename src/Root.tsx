@@ -14,6 +14,15 @@ import {
   TemplateT02PropsSchema,
 } from "./projects/_template/trials/t02/Composition";
 import { T02_DURATION_FRAMES } from "./projects/_template/trials/t02/meta";
+import { ATLAS_DURATION_FRAMES } from "./projects/atlas-lever-belt/timeline";
+import {
+  AtlasBeltT01,
+  AtlasBeltT01PropsSchema,
+} from "./projects/atlas-lever-belt/trials/t01/Composition";
+import {
+  AtlasBeltT02,
+  AtlasBeltT02PropsSchema,
+} from "./projects/atlas-lever-belt/trials/t02/Composition";
 
 export const RemotionRoot = () => {
   return (
@@ -39,6 +48,33 @@ export const RemotionRoot = () => {
           width={CANVAS_WIDTH}
           height={CANVAS_HEIGHT}
           schema={TemplateT02PropsSchema}
+          defaultProps={{
+            showSafeZones: false,
+          }}
+        />
+      </Folder>
+
+      <Folder name="atlas-lever-belt">
+        <Composition
+          id="AtlasBeltT01"
+          component={AtlasBeltT01}
+          durationInFrames={ATLAS_DURATION_FRAMES}
+          fps={STUDIO_FPS}
+          width={CANVAS_WIDTH}
+          height={CANVAS_HEIGHT}
+          schema={AtlasBeltT01PropsSchema}
+          defaultProps={{
+            showSafeZones: false,
+          }}
+        />
+        <Composition
+          id="AtlasBeltT02"
+          component={AtlasBeltT02}
+          durationInFrames={ATLAS_DURATION_FRAMES}
+          fps={STUDIO_FPS}
+          width={CANVAS_WIDTH}
+          height={CANVAS_HEIGHT}
+          schema={AtlasBeltT02PropsSchema}
           defaultProps={{
             showSafeZones: false,
           }}
