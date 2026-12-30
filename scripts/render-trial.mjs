@@ -133,6 +133,25 @@ function computeSixAuditFrames(durationInFrames) {
   return frames;
 }
 
+function getPreferredGlRenderer() {
+  return process.env.REMOTION_GL || "angle";
+}
+
+function runRemotionWithGlFallback(baseArgs) {
+  const preferredGl = getPreferredGlRenderer();
+  try {
+    return runCommand("npx", [...baseArgs, `--gl=${preferredGl}`]);
+  } catch (err) {
+    if (preferredGl === "swiftshader") {
+      throw err;
+    }
+    console.warn(
+      `\n⚠ Remotion render failed with --gl=${preferredGl}; retrying once with --gl=swiftshader fallback...`,
+    );
+    return runCommand("npx", [...baseArgs, "--gl=swiftshader"]);
+  }
+}
+
 function buildAuditContactSheet({ compId, trial, meta, outDir }) {
   const frames = computeSixAuditFrames(meta.durationInFrames);
   const tmpDir = path.join(outDir, `tmp-${trial}-audit-frames`);
@@ -141,7 +160,7 @@ function buildAuditContactSheet({ compId, trial, meta, outDir }) {
   fs.mkdirSync(tmpDir, { recursive: true });
 
   console.log(
-    `\nCapturing 6 safe-zone audit stills for ${compId} (${meta.durationInFrames}f @ ${meta.fps}fps): [${frames.join(", ")}]`,
+    `\nCapturing 6 safe-zone audit stills for ${compId} (${meta.durationInFrames}f @ ${meta.fps}fps, gl=${getPreferredGlRenderer()}): [${frames.join(", ")}]`,
   );
 
   // Render each of the 6 evenly spaced checkpoint frames with `remotion still`.
@@ -159,7 +178,7 @@ function buildAuditContactSheet({ compId, trial, meta, outDir }) {
       continue;
     }
 
-    runCommand("npx", [
+    runRemotionWithGlFallback([
       "remotion",
       "still",
       ENTRY_POINT,
@@ -210,7 +229,7 @@ function renderCleanVideo({ compId, slug, trial, tier }) {
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   const rawOutPath = `${outPath}.raw.mp4`;
 
-  runCommand("npx", [
+  runRemotionWithGlFallback([
     "remotion",
     "render",
     ENTRY_POINT,

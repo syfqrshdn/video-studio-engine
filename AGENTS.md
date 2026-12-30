@@ -14,6 +14,7 @@ The operator has **no local desktop IDE** and **no local Video Annotator Sidecar
 - `safeZones.ts` & `SafeZoneGuide.tsx` — Exact TikTok 9:16 safe-zone geometry (`top >= 270`, `bottom <= 1498`, `left >= 60`, `right <= 907`) and `<SafeFrame>`.
 - `timelineMath.ts` — Exact `TransitionSeries` duration & overlap calculator.
 - `MediaStage.tsx` — Aspect-ratio-preserving product/media stage with slow pan/zoom and graceful missing-asset placeholders.
+- `Product3DStage.tsx` — Reusable deterministic `@remotion/three` 3D stage supporting real `.glb` scans (`useGLTF`) and 2.5D real `.png` cutout planes with CAD perspective grid, studio rim lighting, contact shadows, and 3D callout rings/leaders.
 - `AudioRig.tsx` — Frame-accurate SFX and ambient bed rig with `@remotion/sfx` fallbacks and loop fade-in/out envelopes.
 
 **Rule:** Never hardcode colors, fonts, shadows, card styles, or layout identities inside `src/engine/`.
@@ -48,12 +49,20 @@ Because review happens on an iPhone screen:
 To eliminate tedious iPhone file renaming and nested folder uploads, the studio provides one universal tracked dropzone: `public/inbox/` (never gitignored; preserve `public/inbox/.gitkeep`).
 - Whenever the operator says **"sort inbox for `<slug>`"** or starts a new product/trial, **always inspect all files in `public/inbox/` first** (following `.agents/skills/sort-inbox/SKILL.md`).
 - Visually inspect and classify each file into `public/projects/<slug>/`:
+  - Real 3D product scans (`.glb` / `.gltf`) → `models/` (renamed cleanly, e.g. `belt-10mm-red.glb`)
   - Transparent/isolated product photos → `product/` (renamed cleanly, e.g. `belt-10mm-red.png`, `gear-bag.png`)
+  - Hook & B-roll video clips (`.mp4` / `.mov`) → `clips/` (renamed cleanly, e.g. `hook-squat.mp4`)
   - Text-free AI visuals / 3D stills → `keyframes/` (renamed cleanly, e.g. `squat-beltless.jpg`, `deadlift-belted.jpg`)
   - Style inspo / listing screenshots → `raw/`
   - Audio files → `sfx/`
 - **Move (not copy)** sorted files out of `public/inbox/` so `public/inbox/` stays clean for the next batch, keeping `public/inbox/.gitkeep` intact.
 - Always log the exact **`old → new` filename mapping** in the chat summary so the operator can verify nothing was mislabeled.
+
+### 6. 1-to-1 Product Fidelity Law (Permanent Studio Law)
+- **Exact yellow-basket accuracy only:** Every video MUST display the exact product sold in the TikTok Shop yellow basket—either a real 3D `.glb` scan (e.g. from TRELLIS / Hunyuan3D placed in `public/projects/<slug>/models/`) OR the real transparent product `.png` cutout (`public/projects/<slug>/product/`) mounted inside `<Product3DStage />` or `<MediaStage />`.
+- **Forbidden:** NEVER fabricate, fake, or approximate a sellable product out of Three.js primitive shapes (cylinders, boxes, toruses, spheres). Procedural 3D geometry is strictly limited to studio background grids, light rings, arrows, and UI accents.
+- **Zero-VO, hook-first structure:** Never rely on voiceover. Lead with a strong **0–2.5s visual hook**, follow with educational soft-selling, and keep on-screen text tight (**5–8 words max per beat**) strictly inside the TikTok safe zone (`top >= 270`, `bottom <= 1498`, `left >= 60`, `right <= 907`).
+- **Modular 15–30s hybrid timelines:** Every product timeline should seamlessly support opening with an uploaded `.mp4`/`.mov` hook clip (`public/projects/<slug>/clips/`) and transitioning cleanly into `<Product3DStage />` for the real 1-to-1 product reveal, specs, and CTA.
 
 ---
 

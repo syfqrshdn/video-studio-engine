@@ -36,6 +36,8 @@ jobs:
     name: Render ${{ inputs.project_slug }} / ${{ inputs.trial_id }} (${{ inputs.output_tier }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      REMOTION_GL: angle
 
     steps:
       - name: Checkout repository
