@@ -248,22 +248,40 @@ const UniversalBeatScene: React.FC<{
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
 
-  const primary = resolveOneToOneAsset(config.slug, beat.asset);
-  const secondary = resolveOneToOneAsset(config.slug, beat.compareAsset);
+  // Support 50/50 sequenced hero showcase (e.g. Beat 4: lever buckle closeup -> free gear bag)
+  const isSequenceDual =
+    beat.dualLayout === "sequence" && Boolean(beat.asset) && Boolean(beat.compareAsset);
+  const inSecondHalf = isSequenceDual && frame >= Math.floor(durationInFrames / 2);
 
-  const enterOpacity = interpolate(frame, [0, 8], [0, 1], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
-  const exitOpacity = interpolate(
-    frame,
-    [Math.max(8, durationInFrames - 8), Math.max(9, durationInFrames - 1)],
-    [1, 0],
-    {
-      extrapolateLeft: "clamp",
-      extrapolateRight: "clamp",
-    },
-  );
+  const primaryRaw = isSequenceDual
+    ? inSecondHalf
+      ? beat.compareAsset
+      : beat.asset
+    : beat.asset;
+  const secondaryRaw = isSequenceDual ? undefined : beat.compareAsset;
+
+  const primary = resolveOneToOneAsset(config.slug, primaryRaw);
+  const secondary = resolveOneToOneAsset(config.slug, secondaryRaw);
+
+  const enterOpacity =
+    beatIndex === 0
+      ? 1
+      : interpolate(frame, [0, 8], [0, 1], {
+          extrapolateLeft: "clamp",
+          extrapolateRight: "clamp",
+        });
+  const exitOpacity =
+    beatIndex === config.beats.length - 1
+      ? 1
+      : interpolate(
+          frame,
+          [Math.max(8, durationInFrames - 8), Math.max(9, durationInFrames - 1)],
+          [1, 0],
+          {
+            extrapolateLeft: "clamp",
+            extrapolateRight: "clamp",
+          },
+        );
   const sceneOpacity = Math.min(enterOpacity, exitOpacity);
 
   const headlineSpring = spring({
@@ -272,18 +290,42 @@ const UniversalBeatScene: React.FC<{
     config: { damping: 18, stiffness: 185 },
   });
 
-  // Determine whether reusable Mixamo WireframeHuman overlaps this beat window
-  const humanCfg = config.wireframeHuman;
-  const showHuman =
-    Boolean(humanCfg) &&
-    beat.endSec > humanCfg!.startSec &&
-    beat.startSec < humanCfg!.endSec &&
-    hasHumanAnimation(humanCfg!.fbxFile);
+  // Resolve active wireframeHuman (per-beat override takes precedence over top-level config)
+  const beatHuman = beat.wireframeHuman;
+  const globalHuman = config.wireframeHuman;
+  const globalOverlaps =
+    Boolean(globalHuman) &&
+    (globalHuman!.endSec === undefined || beat.endSec > (globalHuman!.startSec ?? 0)) &&
+    (globalHuman!.startSec === undefined || beat.startSec < (globalHuman!.endSec ?? config.durationSeconds));
 
-  const humanZone = mapHighlightZone(humanCfg?.highlightZone);
-  const humanOffsetFrames = humanCfg
-    ? Math.max(0, beatStartFrame - Math.round(humanCfg.startSec * fps))
-    : 0;
+  const activeHuman = beatHuman ?? (globalOverlaps ? globalHuman : undefined);
+  const showHuman =
+    Boolean(activeHuman) && hasHumanAnimation(activeHuman!.fbxFile);
+
+  const humanMode = activeHuman?.compareMode ?? "single";
+  const humanZone = mapHighlightZone(activeHuman?.highlightZone);
+  const humanHighlightColor =
+    activeHuman?.highlightColor ??
+    (humanZone === "lower-back" ? "#F59E0B" : accentColor);
+  const humanOffsetFrames =
+    activeHuman && activeHuman.startSec !== undefined
+      ? Math.max(0, beatStartFrame - Math.round(activeHuman.startSec * fps))
+      : 0;
+
+  // Determine left/right compare pills (from wireframeHuman split-compare or beat.compareLabels)
+  const splitLabels: readonly [string, string] | null =
+    showHuman && humanMode === "split-compare"
+      ? [
+          activeHuman?.leftLabel ?? beat.compareLabels?.[0] ?? "BELTLESS",
+          activeHuman?.rightLabel ?? beat.compareLabels?.[1] ?? "BELTED",
+        ]
+      : beat.compareLabels ?? null;
+
+  const isHumanOnlyBeat = showHuman && !beat.asset;
+  const effectiveCamera =
+    showHuman && humanMode === "split-compare"
+      ? "split-compare"
+      : beat.cameraPreset;
 
   return (
     <AbsoluteFill style={{ opacity: sceneOpacity }}>
@@ -296,16 +338,32 @@ const UniversalBeatScene: React.FC<{
         forceCutoutFallback={primary.forceCutoutFallback}
         compareModelPath={secondary.modelPath}
         compareCutoutPath={secondary.cutoutPath}
-        cameraMotion={beat.cameraPreset}
-        slotLabel={beat.asset.toUpperCase()}
+        cameraMotion={effectiveCamera}
+        hideProductPlaceholder={isHumanOnlyBeat}
+        showCalloutAccents={!showHuman && themePreset.showLeaderLines}
+        slotLabel={(beat.asset ?? "REAL 1-TO-1 ASSET").toUpperCase()}
       >
-        {showHuman && humanCfg ? (
+        {showHuman && activeHuman ? (
           <WireframeHuman
-            animation={humanCfg.fbxFile}
+            animation={activeHuman.fbxFile}
+            compareMode={humanMode}
             frameOffset={humanOffsetFrames}
-            position={[0, -1.35, -0.55]}
+            leftPlaybackRate={activeHuman.leftPlaybackRate ?? 0.75}
+            rightPlaybackRate={activeHuman.rightPlaybackRate ?? 1.0}
+            targetHeight={humanMode === "split-compare" ? 2.45 : 2.65}
+            position={[0, -1.35, isHumanOnlyBeat ? 0 : -0.55]}
             wireframeColor={accentColor}
-            highlights={humanZone ? [{ zone: humanZone, color: accentColor }] : []}
+            highlights={
+              humanZone
+                ? [
+                    {
+                      zone: humanZone,
+                      color: humanHighlightColor,
+                      bracing360: humanZone === "core",
+                    },
+                  ]
+                : []
+            }
           />
         ) : null}
       </Product3DStage>
@@ -381,32 +439,43 @@ const UniversalBeatScene: React.FC<{
 
         {/* Bottom Safe-Zone Callouts & Optional Split-Compare Pills */}
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          {beat.cameraPreset === "split-compare" && beat.compareLabels ? (
+          {splitLabels ? (
             <div style={{ display: "flex", gap: 12 }}>
-              {beat.compareLabels.map((lbl, idx) => (
-                <div
-                  key={`${lbl}-${idx}`}
-                  style={{
-                    flex: 1,
-                    textAlign: "center",
-                    backgroundColor:
-                      idx === 1 ? accentColor : themePreset.ui.surface,
-                    color:
-                      idx === 1
-                        ? themePreset.ui.accentText
-                        : themePreset.ui.textPrimary,
-                    border: `1.5px solid ${themePreset.ui.border}`,
-                    borderRadius: 14,
-                    padding: "12px 16px",
-                    fontFamily: mono.fontFamily,
-                    fontSize: 21,
-                    fontWeight: 700,
-                    letterSpacing: "0.06em",
-                  }}
-                >
-                  {lbl}
-                </div>
-              ))}
+              {splitLabels.map((lbl, idx) => {
+                const isWarningSide = idx === 0 && showHuman && humanMode === "split-compare";
+                return (
+                  <div
+                    key={`${lbl}-${idx}`}
+                    style={{
+                      flex: 1,
+                      textAlign: "center",
+                      backgroundColor:
+                        idx === 1
+                          ? accentColor
+                          : isWarningSide
+                            ? "rgba(245, 158, 11, 0.22)"
+                            : themePreset.ui.surface,
+                      color:
+                        idx === 1
+                          ? themePreset.ui.accentText
+                          : isWarningSide
+                            ? "#FCD34D"
+                            : themePreset.ui.textPrimary,
+                      border: `2px solid ${
+                        isWarningSide ? "#F59E0B" : idx === 1 ? accentColor : themePreset.ui.border
+                      }`,
+                      borderRadius: 14,
+                      padding: "12px 16px",
+                      fontFamily: mono.fontFamily,
+                      fontSize: 22,
+                      fontWeight: 700,
+                      letterSpacing: "0.07em",
+                    }}
+                  >
+                    {lbl}
+                  </div>
+                );
+              })}
             </div>
           ) : null}
 
@@ -433,6 +502,8 @@ const UniversalBeatScene: React.FC<{
                 const isLastCta =
                   beatIndex === config.beats.length - 1 &&
                   idx === beat.callouts!.length - 1;
+                const isAmberWarning =
+                  showHuman && humanMode === "split-compare" && idx === 0;
 
                 return (
                   <div
@@ -440,12 +511,20 @@ const UniversalBeatScene: React.FC<{
                     style={{
                       backgroundColor: isLastCta
                         ? accentColor
-                        : themePreset.ui.surface,
+                        : isAmberWarning
+                          ? "rgba(245, 158, 11, 0.18)"
+                          : themePreset.ui.surface,
                       color: isLastCta
                         ? themePreset.ui.accentText
-                        : themePreset.ui.textPrimary,
+                        : isAmberWarning
+                          ? "#FCD34D"
+                          : themePreset.ui.textPrimary,
                       border: `1.5px solid ${
-                        isLastCta ? accentColor : themePreset.ui.border
+                        isLastCta
+                          ? accentColor
+                          : isAmberWarning
+                            ? "#F59E0B"
+                            : themePreset.ui.border
                       }`,
                       borderRadius: 999,
                       padding: "12px 22px",

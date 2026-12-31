@@ -1,56 +1,68 @@
 {
   "slug": "atlas-lever-belt",
-  "durationSeconds": 20,
+  "durationSeconds": 24,
   "theme": "cad-blueprint",
   "accentColor": "#38BDF8",
   "audio": {
-    "bgm": "ambient-tech.mp3",
     "sfx": true
-  },
-  "wireframeHuman": {
-    "fbxFile": "squat.fbx",
-    "highlightZone": "core",
-    "startSec": 0,
-    "endSec": 6
   },
   "beats": [
     {
       "startSec": 0,
-      "endSec": 4,
-      "headline": "Same Lift. Completely Different Brace.",
-      "subtext": "360° rigid core wall · +15–40% IAP",
-      "callouts": ["10CM UNIFORM WIDTH", "SUEDE LEATHER"],
+      "endSec": 3,
+      "headline": "WHY YOUR SQUAT STALLS.",
       "cameraPreset": "hero-orbit",
-      "asset": "models/belt-10mm-red.glb"
+      "wireframeHuman": {
+        "fbxFile": "squat.fbx",
+        "compareMode": "single",
+        "highlightZone": "back",
+        "highlightColor": "#F59E0B"
+      }
     },
     {
-      "startSec": 4,
-      "endSec": 9,
-      "headline": "1-Second Matte Black Lever Lock",
-      "subtext": "Consistent tightness · zero prong struggle",
-      "callouts": ["MATTE BLACK LEVER", "ZERO SLIP"],
-      "cameraPreset": "macro-push",
-      "asset": "product/lever-buckle-closeup.png"
-    },
-    {
-      "startSec": 9,
-      "endSec": 15,
-      "headline": "Pick Your Exact Stiffness Level",
-      "subtext": "Wear slightly higher on deadlifts to clear hips",
-      "callouts": ["10MM = MORE FLEX", "13MM = MAX STIFFNESS"],
+      "startSec": 3,
+      "endSec": 11,
+      "headline": "SAME LIFT. STRONGER BRACE.",
+      "callouts": [
+        "ENERGY LEAK",
+        "+15–40% CORE BRACE"
+      ],
       "cameraPreset": "split-compare",
-      "asset": "product/belt-10mm-red.png",
-      "compareAsset": "product/belt-13mm-black.png",
-      "compareLabels": ["10MM CRIMSON", "13MM SLATE"]
+      "wireframeHuman": {
+        "fbxFile": "squat.fbx",
+        "compareMode": "split-compare",
+        "leftLabel": "BELTLESS",
+        "rightLabel": "BELTED",
+        "leftPlaybackRate": 0.75,
+        "rightPlaybackRate": 1.0
+      }
     },
     {
-      "startSec": 15,
-      "endSec": 20,
-      "headline": "Atlas Originals Lever Belt",
-      "subtext": "MAP Approved · GPA Compliant · Free Gear Bag",
-      "callouts": ["FREE GEAR BAG", "Measure at belly button · Check yellow basket"],
-      "cameraPreset": "side-sweep",
-      "asset": "product/gear-bag.png"
+      "startSec": 11,
+      "endSec": 18,
+      "headline": "10mm & 13mm SUEDE · 10cm WIDTH",
+      "callouts": [
+        "MAP APPROVED",
+        "GPA COMPLIANT"
+      ],
+      "cameraPreset": "hero-orbit",
+      "dualLayout": "side-by-side",
+      "asset": "product/clean/belt-10mm-red.png",
+      "compareAsset": "product/clean/belt-13mm-black.png",
+      "compareLabels": [
+        "10MM CRIMSON",
+        "13MM SLATE"
+      ]
+    },
+    {
+      "startSec": 18,
+      "endSec": 24,
+      "headline": "1-SEC LEVER · FREE GEAR BAG",
+      "subtext": "MEASURE AT BELLY BUTTON · YELLOW BASKET",
+      "cameraPreset": "macro-push",
+      "dualLayout": "sequence",
+      "asset": "product/clean/lever-buckle-closeup.png",
+      "compareAsset": "product/clean/gear-bag.png"
     }
   ]
 }

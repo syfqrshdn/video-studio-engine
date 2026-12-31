@@ -242,6 +242,8 @@ export type Product3DStageProps = {
   readonly theme?: UniversalThemeId;
   /** Label shown only if neither a .glb model nor a .png cutout is present yet. */
   readonly slotLabel?: string;
+  /** Suppress missing-product placeholder card on beats that exclusively showcase <WireframeHuman />. */
+  readonly hideProductPlaceholder?: boolean;
   /** Optional backdrop color override (defaults to active theme). */
   readonly backgroundColor?: string;
   /** Optional accent color override (defaults to active theme). */
@@ -743,6 +745,7 @@ export const Product3DStage: React.FC<Product3DStageProps> = ({
   forceCutoutFallback = false,
   theme = "cad-blueprint",
   slotLabel = "UPLOAD REAL .GLB OR .PNG CUTOUT",
+  hideProductPlaceholder = false,
   backgroundColor: bgOverride,
   accentColor: accentOverride,
   secondaryAccentColor: secondaryOverride,
@@ -763,25 +766,32 @@ export const Product3DStage: React.FC<Product3DStageProps> = ({
   const secondaryAccentColor = secondaryOverride ?? themePreset.secondaryAccentColor;
   const showCalloutAccents = calloutsOverride ?? themePreset.showLeaderLines;
 
-  const resolvedModelPath = forceCutoutFallback
-    ? null
-    : resolveProductModelPath(projectSlug, modelPath);
-  const hasCutout = !resolvedModelPath && hasPublicAsset(cutoutPath);
+  const resolvedModelPath =
+    hideProductPlaceholder || forceCutoutFallback
+      ? null
+      : resolveProductModelPath(projectSlug, modelPath);
+  const hasCutout =
+    !hideProductPlaceholder && !resolvedModelPath && hasPublicAsset(cutoutPath);
 
   const isSplitCompare =
-    cameraMotion === "split-compare" &&
+    !hideProductPlaceholder &&
     (hasPublicAsset(compareModelPath) || hasPublicAsset(compareCutoutPath));
   const resolvedCompareModel =
-    !forceCutoutFallback && compareModelPath && hasPublicAsset(compareModelPath)
+    !hideProductPlaceholder &&
+    !forceCutoutFallback &&
+    compareModelPath &&
+    hasPublicAsset(compareModelPath)
       ? compareModelPath
       : null;
   const hasCompareCutout =
-    !resolvedCompareModel && hasPublicAsset(compareCutoutPath);
+    !hideProductPlaceholder &&
+    !resolvedCompareModel &&
+    hasPublicAsset(compareCutoutPath);
 
   const is25D = !resolvedModelPath;
-  const primaryOffsetX = isSplitCompare ? -1.05 : 0;
-  const compareOffsetX = 1.05;
-  const effectiveSize = isSplitCompare ? targetSize * 0.64 : targetSize;
+  const primaryOffsetX = isSplitCompare ? -0.96 : 0;
+  const compareOffsetX = 0.96;
+  const effectiveSize = isSplitCompare ? targetSize * 0.62 : targetSize;
 
   return (
     <AbsoluteFill style={{ backgroundColor }}>
@@ -855,6 +865,7 @@ export const Product3DStage: React.FC<Product3DStageProps> = ({
         <Suspense fallback={null}>
           {resolvedModelPath ? (
             <GlbProductModel
+              key={resolvedModelPath}
               src={toAssetUrl(resolvedModelPath)}
               targetSize={effectiveSize}
               motion={cameraMotion}
@@ -862,6 +873,7 @@ export const Product3DStage: React.FC<Product3DStageProps> = ({
             />
           ) : hasCutout && cutoutPath ? (
             <CutoutProductPlane
+              key={cutoutPath}
               src={toAssetUrl(cutoutPath)}
               targetSize={effectiveSize}
               motion={cameraMotion}
@@ -894,7 +906,7 @@ export const Product3DStage: React.FC<Product3DStageProps> = ({
       </ThreeCanvas>
 
       {/* Clean non-product slot badge when neither .glb nor .png is uploaded yet */}
-      {!resolvedModelPath && !hasCutout ? (
+      {!hideProductPlaceholder && !resolvedModelPath && !hasCutout ? (
         <AbsoluteFill
           style={{
             alignItems: "center",
