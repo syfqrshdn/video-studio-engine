@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 /**
- * Automated Photo-to-3D (.glb) generator powered by Hugging Face Space
- * `microsoft/TRELLIS.2` using `@gradio/client` with a single stateful session.
+ * Automated Photo-to-3D (.glb) generator powered by free-tier-friendly
+ * Hugging Face Spaces:
+ *   1. Primary : `tencent/Hunyuan3D-2`
+ *   2. Fallback: `tencent/Hunyuan3D-2mini` (automatic fallback if primary is
+ *      busy, unavailable, or hits a ZeroGPU duration/quota cap)
  *
- * Executes the full TRELLIS.2 Gradio pipeline inside ONE persistent session
- * (preserving `gr.State()` + `req.session_hash` across steps):
- *   1. /start_session          (initializes server-side session directory, if exposed)
- *   2. /preprocess_image       (auto-crops & normalizes foreground alpha, if exposed)
- *   3. /image_to_3d or /start_generation (generates 3D shape+material latents into gr.State)
- *   4. /extract_glb or /generate_glb     (decodes & exports textured PBR .glb)
+ * Uses `@gradio/client` with `process.env.HF_TOKEN`, dynamically inspects each
+ * Space's live `/gradio_api/info` schema (`client.view_api()`), uploads the
+ * cleaned cutout from `public/projects/<slug>/product/clean/`, calls the
+ * textured mesh endpoint (`/generation_all`, falling back to `/shape_generation`
+ * or Space-specific multi-step endpoints if needed), and saves the textured
+ * binary `.glb` to `public/projects/<slug>/models/<base-name>.glb`.
  *
  * Usage:
  *   HF_TOKEN=hf_xxx node scripts/image-to-3d.mjs --slug atlas-lever-belt
@@ -16,24 +19,23 @@
  *
  * Options:
  *   --slug <product-slug>   Project slug under public/projects/ (required)
- *   --image <filename>      Image filename inside public/projects/<slug>/product/ or raw/
+ *   --image <filename>      Image filename inside product/clean/, product/, or raw/
  *                           (optional; defaults to primary clean product PNG)
  *   --output <name.glb>     Optional output filename inside models/ (default: <base-name>.glb)
- *   --space <id-or-url>     Override HF Space ID or URL (default: microsoft/TRELLIS.2)
+ *   --space <id-or-url>     Override primary HF Space ID or URL (default: tencent/Hunyuan3D-2)
  *   --space-url <url>       Alias for --space
- *   --seed <number>         Optional deterministic seed (default: 0)
- *   --resolution <val>      Resolution tier ("512" | "1024" | "1536", default: "512" for ZeroGPU free-tier limits)
- *   --texture-size <n>      Baked PBR texture size in px (default: 1024)
- *   --decimation-target <n> Target mesh face count for GLB export (default: 200000)
+ *   --seed <number>         Deterministic seed (default: 1234)
+ *   --steps <number>        Max inference steps cap (default: 20)
+ *   --octree-res <number>   Octree resolution override (default: Space default, e.g. 256)
  *   --no-clean              Skip local scripts/clean-image.mjs preprocessing
- *   --dry-run               Validate token & paths without calling TRELLIS.2
+ *   --dry-run               Validate token & paths without calling Hugging Face Spaces
  */
 
 import fs from "node:fs";
 import path from "node:path";
 import { cleanProductImage } from "./clean-image.mjs";
 
-const DEFAULT_SPACE = "microsoft/TRELLIS.2";
+const DEFAULT_SPACES = ["tencent/Hunyuan3D-2", "tencent/Hunyuan3D-2mini"];
 const IMAGE_EXTENSIONS = new Set([".png", ".webp", ".jpg", ".jpeg"]);
 
 function parseArgs(argv) {
@@ -41,11 +43,10 @@ function parseArgs(argv) {
     slug: "",
     image: "",
     output: "",
-    space: process.env.TRELLIS_SPACE_URL || DEFAULT_SPACE,
-    seed: 0,
-    resolution: "512",
-    textureSize: 1024,
-    decimationTarget: 200000,
+    space: process.env.IMAGE_TO_3D_SPACE || process.env.HUNYUAN_SPACE_URL || "",
+    seed: 1234,
+    steps: 20,
+    octreeRes: "",
     dryRun: false,
     noClean: false,
   };
@@ -57,16 +58,14 @@ function parseArgs(argv) {
     else if (token === "--output") args.output = (argv[++i] ?? "").trim();
     else if (token === "--space" || token === "--space-url") {
       args.space = (argv[++i] ?? "").trim();
-    } else if (token === "--seed") args.seed = Number(argv[++i] ?? "0");
-    else if (token === "--resolution") args.resolution = (argv[++i] ?? "512").trim();
-    else if (token === "--texture-size") args.textureSize = Number(argv[++i] ?? "1024");
-    else if (token === "--decimation-target") {
-      args.decimationTarget = Number(argv[++i] ?? "200000");
-    } else if (token === "--dry-run") args.dryRun = true;
+    } else if (token === "--seed") args.seed = Number(argv[++i] ?? "1234");
+    else if (token === "--steps") args.steps = Number(argv[++i] ?? "20");
+    else if (token === "--octree-res") args.octreeRes = (argv[++i] ?? "").trim();
+    else if (token === "--dry-run") args.dryRun = true;
     else if (token === "--no-clean") args.noClean = true;
     else if (token === "--help" || token === "-h") {
       console.log(
-        "Usage: HF_TOKEN=hf_xxx node scripts/image-to-3d.mjs --slug <slug> [--image <filename>] [--output <name.glb>] [--seed <n>] [--resolution 512] [--texture-size 1024] [--decimation-target 200000] [--no-clean] [--dry-run]",
+        "Usage: HF_TOKEN=hf_xxx node scripts/image-to-3d.mjs --slug <slug> [--image <filename>] [--output <name.glb>] [--space tencent/Hunyuan3D-2] [--seed 1234] [--steps 20] [--no-clean] [--dry-run]",
       );
       process.exit(0);
     } else {
@@ -89,7 +88,7 @@ function requireHfToken() {
       [
         "Error: HF_TOKEN environment variable is missing.",
         "",
-        "microsoft/TRELLIS.2 runs on Hugging Face ZeroGPU and requires an authenticated HF token.",
+        "Hunyuan3D-2 runs on Hugging Face ZeroGPU and requires an authenticated HF token.",
         "1. Create a token at: https://huggingface.co/settings/tokens",
         "2. Add it to GitHub repo Secrets as `HF_TOKEN` (Settings -> Secrets and variables -> Actions),",
         "   or pass HF_TOKEN=hf_... when running locally.",
@@ -168,18 +167,22 @@ function serializeError(err) {
   }
 }
 
-function isImageParameter(param) {
+function isPrimaryImageParameter(param) {
   const comp = String(param?.component ?? "").toLowerCase();
   const label = String(param?.label ?? "").toLowerCase();
   const name = String(param?.parameter_name ?? "").toLowerCase();
+  // Never inject the primary cutout into optional multi-view slots (mv_image_back/left/right)
+  if (name.startsWith("mv_") || label.includes("back view") || label.includes("left view") || label.includes("right view")) {
+    return false;
+  }
   return (
+    name === "image" ||
+    name === "input_image" ||
+    name === "image_prompt" ||
+    name === "input" ||
     comp === "image" ||
     comp === "imageeditor" ||
-    label.includes("image") ||
-    name === "image" ||
-    name === "input" ||
-    name === "input_image" ||
-    name === "image_prompt"
+    label.includes("image")
   );
 }
 
@@ -190,7 +193,6 @@ function findEndpoint(namedEndpoints, candidates) {
     const alt = name.startsWith("/") ? name.slice(1) : `/${name}`;
     if (namedEndpoints[alt]) return alt;
   }
-  // Case-insensitive substring fallback
   for (const name of candidates) {
     const needle = name.replace(/^\/+/, "").toLowerCase();
     const found = keys.find((k) => k.replace(/^\/+/, "").toLowerCase() === needle);
@@ -200,14 +202,10 @@ function findEndpoint(namedEndpoints, candidates) {
 }
 
 /**
- * Builds a Gradio payload matching the live endpoint's `view_api()` parameters.
- * Uses parameter defaults for unspecified controls and applies ZeroGPU-safe
- * overrides (resolution="512", texture_size=1024, decimation_target=200000).
+ * Dynamically maps our clean product cutout & generation knobs onto whatever
+ * parameter schema the live Hugging Face Space exposes via `client.view_api()`.
  */
-function buildEndpointPayload(
-  endpointDef,
-  { imageRef, seed, resolution, textureSize, decimationTarget },
-) {
+function buildEndpointPayload(endpointDef, { imageRef, seed, steps, octreeRes }) {
   const params = Array.isArray(endpointDef?.parameters)
     ? endpointDef.parameters
     : [];
@@ -227,51 +225,32 @@ function buildEndpointPayload(
     const labelLower = String(param.label ?? "").toLowerCase();
     let value = param.parameter_has_default ? param.parameter_default : null;
 
-    if (!attachedImage && imageRef && isImageParameter(param)) {
+    if (!attachedImage && imageRef && isPrimaryImageParameter(param)) {
       value = imageRef;
       attachedImage = true;
+    } else if (keyLower === "caption" || keyLower === "prompt" || keyLower === "text") {
+      // Pure image-to-3D mode: never send a dummy text prompt
+      value = null;
     } else if (keyLower === "seed" && Number.isFinite(seed)) {
       value = seed;
     } else if (keyLower === "randomize_seed") {
       value = false;
     } else if (
-      resolution &&
-      (keyLower === "resolution" ||
-        keyLower === "res" ||
-        keyLower === "pipeline_type" ||
-        labelLower === "resolution")
+      (keyLower === "steps" || keyLower === "num_steps" || keyLower === "inference_steps") &&
+      Number.isFinite(steps)
     ) {
       value =
         typeof param.parameter_default === "number"
-          ? Number(resolution)
-          : String(resolution);
+          ? Math.min(param.parameter_default, steps)
+          : steps;
     } else if (
-      Number.isFinite(textureSize) &&
-      (keyLower === "texture_size" ||
-        keyLower === "tex_size" ||
-        labelLower.includes("texture size"))
+      octreeRes &&
+      (keyLower === "octree_resolution" || labelLower.includes("octree"))
     ) {
       value =
-        typeof param.parameter_default === "string"
-          ? String(textureSize)
-          : Number(textureSize);
-    } else if (
-      Number.isFinite(decimationTarget) &&
-      (keyLower === "decimation_target" ||
-        keyLower === "target_faces" ||
-        keyLower.includes("decimation") ||
-        labelLower.includes("decimation"))
-    ) {
-      value =
-        typeof param.parameter_default === "string"
-          ? String(decimationTarget)
-          : Number(decimationTarget);
-    } else if (
-      (keyLower.endsWith("_sampling_steps") || keyLower.endsWith("_steps")) &&
-      typeof value === "number" &&
-      value > 12
-    ) {
-      value = 12;
+        typeof param.parameter_default === "number"
+          ? Number(octreeRes)
+          : String(octreeRes);
     }
 
     if (key) {
@@ -285,55 +264,60 @@ function buildEndpointPayload(
   return allHaveNames ? named : positional;
 }
 
-function findImageOutputReference(data) {
-  if (!data) return null;
-  const list = Array.isArray(data) ? data : [data];
-  for (const item of list) {
-    if (!item) continue;
-    if (typeof item === "object") {
-      if (typeof item.url === "string" || typeof item.path === "string") {
-        return item;
-      }
-    }
-  }
-  return null;
-}
-
-function findGlbReference(value, spaceOrigin) {
-  if (!value) return null;
+function collectGlbReferences(value, spaceOrigin, out = []) {
+  if (!value) return out;
 
   if (typeof value === "string") {
     if (/\.glb(\?.*)?$/i.test(value)) {
-      if (/^https?:\/\//i.test(value)) return value;
-      return `${spaceOrigin}/gradio_api/file=${value}`;
+      const url = /^https?:\/\//i.test(value)
+        ? value
+        : `${spaceOrigin}/gradio_api/file=${value}`;
+      out.push(url);
     }
-    return null;
+    return out;
   }
 
   if (Array.isArray(value)) {
     for (const item of value) {
-      const found = findGlbReference(item, spaceOrigin);
-      if (found) return found;
+      collectGlbReferences(item, spaceOrigin, out);
     }
-    return null;
+    return out;
   }
 
   if (typeof value === "object") {
     if (typeof value.url === "string" && /\.glb(\?.*)?$/i.test(value.url)) {
-      return value.url;
+      out.push(value.url);
+      return out;
     }
     if (typeof value.path === "string" && /\.glb(\?.*)?$/i.test(value.path)) {
-      return /^https?:\/\//i.test(value.path)
+      const url = /^https?:\/\//i.test(value.path)
         ? value.path
         : `${spaceOrigin}/gradio_api/file=${value.path}`;
+      out.push(url);
+      return out;
     }
     for (const v of Object.values(value)) {
-      const found = findGlbReference(v, spaceOrigin);
-      if (found) return found;
+      collectGlbReferences(v, spaceOrigin, out);
     }
   }
 
-  return null;
+  return out;
+}
+
+/**
+ * Hunyuan3D-2 `/generation_all` returns `[white_mesh.glb, textured_mesh.glb, html, stats, seed]`.
+ * Always prefer the textured PBR `.glb` over an untextured white mesh!
+ */
+function selectBestGlbReference(data, spaceOrigin) {
+  const all = collectGlbReferences(data, spaceOrigin);
+  if (all.length === 0) return null;
+
+  const unique = [...new Set(all)];
+  const textured = unique.find((u) => /(textured|paint|color)/i.test(u));
+  if (textured) return textured;
+
+  // If multiple GLBs exist (e.g. [white, textured]), the textured export is last.
+  return unique[unique.length - 1];
 }
 
 function formatPayloadForLog(payload) {
@@ -370,9 +354,140 @@ async function runGradioStep(client, endpointName, payload, stepLabel) {
     console.error("Exact Gradio error payload:");
     console.error(serializeError(err));
     throw new Error(
-      `TRELLIS.2 step ${endpointName} (${stepLabel}) failed: ${err?.message ?? serializeError(err)}`,
+      `Step ${endpointName} (${stepLabel}) failed: ${err?.message ?? serializeError(err)}`,
     );
   }
+}
+
+async function generateOnSpace({
+  Client,
+  handle_file,
+  spaceId,
+  token,
+  imagePath,
+  seed,
+  steps,
+  octreeRes,
+}) {
+  console.log(`\n============================================================`);
+  console.log(`→ Connecting to Hugging Face Space: ${spaceId}`);
+  const client = await Client.connect(spaceId, {
+    token,
+    hf_token: token,
+  });
+
+  const apiInfo = await client.view_api();
+  const namedEndpoints = apiInfo?.named_endpoints ?? {};
+  const endpointNames = Object.keys(namedEndpoints);
+  console.log(`✓ Connected to ${spaceId}! Session: ${client.session_hash ?? "(managed)"}`);
+  console.log(`✓ Live endpoints: ${endpointNames.join(", ") || "(none)"}`);
+
+  const spaceOrigin =
+    client.config?.root?.replace(/\/+$/, "") ||
+    (spaceId.startsWith("http")
+      ? spaceId.replace(/\/+$/, "")
+      : `https://${spaceId.toLowerCase().replace("/", "-").replace(/[^a-z0-9-]/g, "-")}.hf.space`);
+
+  const fileRef = handle_file(path.resolve(imagePath));
+
+  // Optional session init (for Spaces that expose /start_session)
+  const startSessionEp = findEndpoint(namedEndpoints, ["/start_session"]);
+  if (startSessionEp) {
+    const payload = buildEndpointPayload(namedEndpoints[startSessionEp], {
+      seed,
+      steps,
+      octreeRes,
+    });
+    await runGradioStep(client, startSessionEp, payload, "Initialize session");
+  }
+
+  // Priority 1: Hunyuan3D-2 / 2mini single-call textured mesh generation (/generation_all)
+  const texturedEp = findEndpoint(namedEndpoints, [
+    "/generation_all",
+    "/generate_all",
+    "/generate_textured",
+    "/image_to_3d",
+    "/generate_3d",
+    "/generate",
+  ]);
+
+  if (texturedEp) {
+    const payload = buildEndpointPayload(namedEndpoints[texturedEp], {
+      imageRef: fileRef,
+      seed,
+      steps,
+      octreeRes,
+    });
+    const res = await runGradioStep(
+      client,
+      texturedEp,
+      payload,
+      `Generate textured 3D mesh on ${spaceId}`,
+    );
+    const glbUrl = selectBestGlbReference(res?.data, spaceOrigin);
+    if (glbUrl) {
+      console.log(`✓ Selected textured GLB: ${glbUrl}`);
+      return glbUrl;
+    }
+
+    // If the Space splits generation and GLB export into two steps, check export endpoint
+    const exportEp = findEndpoint(namedEndpoints, [
+      "/extract_glb",
+      "/export_glb",
+      "/on_export_click",
+      "/generate_glb",
+    ]);
+    if (exportEp) {
+      const exportPayload = buildEndpointPayload(namedEndpoints[exportEp], {
+        imageRef: fileRef,
+        seed,
+        steps,
+        octreeRes,
+      });
+      const exportRes = await runGradioStep(
+        client,
+        exportEp,
+        exportPayload,
+        `Export GLB on ${spaceId}`,
+      );
+      const exportedUrl = selectBestGlbReference(exportRes?.data, spaceOrigin);
+      if (exportedUrl) {
+        return exportedUrl;
+      }
+    }
+  }
+
+  // Priority 2: Shape-only fallback (e.g. if a mini Space only exposes /shape_generation)
+  const shapeEp = findEndpoint(namedEndpoints, [
+    "/shape_generation",
+    "/generate_shape",
+    "/predict",
+  ]);
+  if (shapeEp) {
+    console.log(
+      `  ↳ Textured endpoint unavailable on ${spaceId}; trying ${shapeEp}...`,
+    );
+    const payload = buildEndpointPayload(namedEndpoints[shapeEp], {
+      imageRef: fileRef,
+      seed,
+      steps,
+      octreeRes,
+    });
+    const res = await runGradioStep(
+      client,
+      shapeEp,
+      payload,
+      `Generate 3D mesh on ${spaceId}`,
+    );
+    const glbUrl = selectBestGlbReference(res?.data, spaceOrigin);
+    if (glbUrl) {
+      return glbUrl;
+    }
+  }
+
+  throw new Error(
+    `Space ${spaceId} completed without returning a downloadable .glb URL. Available endpoints: [${endpointNames.join(", ")}]`,
+  );
 }
 
 async function downloadGlb(glbUrl, token, outPath) {
@@ -404,7 +519,7 @@ async function downloadGlb(glbUrl, token, outPath) {
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(outPath, buf);
   console.log(
-    `✓ Saved 1-to-1 TRELLIS.2 3D model: ${outPath} (${(buf.length / (1024 * 1024)).toFixed(2)} MB)`,
+    `✓ Saved 1-to-1 3D model: ${outPath} (${(buf.length / (1024 * 1024)).toFixed(2)} MB)`,
   );
 }
 
@@ -424,14 +539,16 @@ async function main() {
     : `${baseName}.glb`;
   const outPath = path.join("public", "projects", args.slug, "models", outName);
 
-  console.log(`TRELLIS.2 1-to-1 Photo-to-3D Pipeline (@gradio/client)`);
+  const spaceCandidates = args.space
+    ? [args.space, ...DEFAULT_SPACES.filter((s) => s !== args.space)]
+    : DEFAULT_SPACES;
+
+  console.log(`Hunyuan3D-2 1-to-1 Photo-to-3D Pipeline (@gradio/client)`);
   console.log(`  Project slug : ${args.slug}`);
   console.log(`  Source image : ${rawInputImagePath}`);
   console.log(`  Target GLB   : ${outPath}`);
-  console.log(`  Space target : ${args.space}`);
-  console.log(
-    `  ZeroGPU opts : resolution=${args.resolution}, texture_size=${args.textureSize}, decimation_target=${args.decimationTarget}`,
-  );
+  console.log(`  Space chain  : ${spaceCandidates.join(" -> ")}`);
+  console.log(`  Inference    : seed=${args.seed}, max_steps=${args.steps}`);
 
   let inputImagePath = rawInputImagePath;
   const alreadyClean = rawInputImagePath.includes(
@@ -466,141 +583,40 @@ async function main() {
     );
   }
 
-  console.log(`\n→ Connecting to ${args.space} via @gradio/client...`);
-  const client = await Client.connect(args.space, {
-    token,
-    hf_token: token,
-  });
-
-  const apiInfo = await client.view_api();
-  const namedEndpoints = apiInfo?.named_endpoints ?? {};
-  const endpointNames = Object.keys(namedEndpoints);
-  console.log(
-    `✓ Connected! Session hash: ${client.session_hash ?? "(managed)"}`,
-  );
-  console.log(`✓ Exposed endpoints: ${endpointNames.join(", ") || "(none)"}`);
-
-  const spaceOrigin =
-    client.config?.root?.replace(/\/+$/, "") ||
-    (args.space.startsWith("http")
-      ? args.space.replace(/\/+$/, "")
-      : "https://microsoft-trellis-2.hf.space");
-
-  const sharedOverrides = {
-    seed: args.seed,
-    resolution: args.resolution,
-    textureSize: args.textureSize,
-    decimationTarget: args.decimationTarget,
-  };
-
-  // Step 1: /start_session (creates req.session_hash user_dir on the Space)
-  const startSessionEp = findEndpoint(namedEndpoints, ["/start_session"]);
-  if (startSessionEp) {
-    const payload = buildEndpointPayload(
-      namedEndpoints[startSessionEp],
-      sharedOverrides,
-    );
-    await runGradioStep(client, startSessionEp, payload, "Initialize session");
-  } else {
-    console.log("  (No /start_session endpoint exposed; proceeding directly.)");
-  }
-
-  // Upload/wrap local cleaned PNG for Gradio
-  const absoluteImagePath = path.resolve(inputImagePath);
-  const rawFileRef = handle_file(absoluteImagePath);
-  let activeImageRef = rawFileRef;
-
-  // Step 2: /preprocess_image (normalizes & crops alpha foreground)
-  const preprocessEp = findEndpoint(namedEndpoints, [
-    "/preprocess_image",
-    "/preprocess",
-  ]);
-  if (preprocessEp) {
-    const payload = buildEndpointPayload(namedEndpoints[preprocessEp], {
-      ...sharedOverrides,
-      imageRef: rawFileRef,
-    });
-    const prepRes = await runGradioStep(
-      client,
-      preprocessEp,
-      payload,
-      "Preprocess image",
-    );
-    const processedImg = findImageOutputReference(prepRes?.data);
-    if (processedImg) {
-      activeImageRef = processedImg;
-      console.log(
-        `  ↳ Using preprocessed image from Space: ${processedImg.path ?? processedImg.url}`,
-      );
-    }
-  } else {
-    console.log(
-      "  (No /preprocess_image endpoint exposed; using local cleaned PNG directly.)",
-    );
-  }
-
-  // Step 3: /image_to_3d or /start_generation (generates 3D shape+material latents into gr.State)
-  const generateEp = findEndpoint(namedEndpoints, [
-    "/image_to_3d",
-    "/start_generation",
-    "/generate_3d",
-    "/generate",
-    "/run",
-  ]);
-
+  const errors = [];
   let glbUrl = null;
-  if (generateEp) {
-    const genPayload = buildEndpointPayload(namedEndpoints[generateEp], {
-      ...sharedOverrides,
-      imageRef: activeImageRef,
-    });
-    const genRes = await runGradioStep(
-      client,
-      generateEp,
-      genPayload,
-      "Generate 3D latents (ZeroGPU)",
-    );
-    glbUrl = findGlbReference(genRes?.data, spaceOrigin);
-  } else {
-    console.log(
-      "  (No separate /image_to_3d or /start_generation endpoint found; checking direct GLB endpoint.)",
-    );
+  let winningSpace = "";
+
+  for (const spaceId of spaceCandidates) {
+    try {
+      glbUrl = await generateOnSpace({
+        Client,
+        handle_file,
+        spaceId,
+        token,
+        imagePath: inputImagePath,
+        seed: args.seed,
+        steps: args.steps,
+        octreeRes: args.octreeRes,
+      });
+      winningSpace = spaceId;
+      break;
+    } catch (err) {
+      const msg = err?.message ?? String(err);
+      errors.push(`${spaceId}: ${msg}`);
+      console.warn(
+        `\n⚠ Space ${spaceId} failed (${msg}). Trying next fallback Space if available...`,
+      );
+    }
   }
 
-  // Step 4: /extract_glb or /generate_glb (extracts textured .glb from the SAME session's gr.State)
   if (!glbUrl) {
-    const extractEp = findEndpoint(namedEndpoints, [
-      "/extract_glb",
-      "/generate_glb",
-      "/extract_glb_api",
-      "/export_glb",
-      "/image_to_glb",
-    ]);
-    if (!extractEp) {
-      throw new Error(
-        `Could not find a GLB export endpoint in [${endpointNames.join(", ")}].`,
-      );
-    }
-
-    const extractPayload = buildEndpointPayload(namedEndpoints[extractEp], {
-      ...sharedOverrides,
-      imageRef: activeImageRef,
-    });
-    const extractRes = await runGradioStep(
-      client,
-      extractEp,
-      extractPayload,
-      "Extract textured PBR GLB",
+    throw new Error(
+      `All 3D generation Spaces failed:\n  - ${errors.join("\n  - ")}`,
     );
-    glbUrl = findGlbReference(extractRes?.data, spaceOrigin);
-
-    if (!glbUrl) {
-      throw new Error(
-        `TRELLIS.2 ${extractEp} completed but no .glb reference was found in output: ${JSON.stringify(extractRes?.data).slice(0, 600)}`,
-      );
-    }
   }
 
+  console.log(`\n✓ 3D mesh generated successfully via ${winningSpace}!`);
   await downloadGlb(glbUrl, token, outPath);
   console.log(
     "\nNext step: Run `render-trial.yml` (`render_mode: audit-sheet`) to verify 1-to-1 accuracy on iPhone before rendering full MP4.",
@@ -608,6 +624,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error(`\n✖ TRELLIS.2 generation failed: ${err?.message ?? err}`);
+  console.error(`\n✖ 3D generation failed: ${err?.message ?? err}`);
   process.exit(1);
 });

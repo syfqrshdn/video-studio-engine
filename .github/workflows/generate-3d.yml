@@ -1,4 +1,4 @@
-name: Generate 3D Model (TRELLIS.2 iPhone Trigger)
+name: Generate 3D Model (Hunyuan3D-2 iPhone Trigger)
 
 on:
   workflow_dispatch:
@@ -9,7 +9,7 @@ on:
         type: string
         default: "atlas-lever-belt"
       image_filename:
-        description: "Optional filename inside product/ or raw/ (leave blank for primary PNG)"
+        description: "Optional filename inside product/clean/, product/, or raw/ (leave blank for primary PNG)"
         required: false
         type: string
         default: ""
@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   generate-glb:
-    name: Clean Cutout + TRELLIS.2 3D Scan (${{ inputs.project_slug }})
+    name: Clean Cutout + Hunyuan3D-2 3D Scan (${{ inputs.project_slug }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -47,7 +47,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-npm-
 
-      - name: Install dependencies (sharp + optional background removal)
+      - name: Install dependencies (sharp + @gradio/client)
         run: |
           if [ -f package-lock.json ]; then
             npm ci
@@ -55,7 +55,7 @@ jobs:
             npm install --no-audit --no-fund
           fi
 
-      - name: Auto-clean image & generate 1-to-1 .glb via microsoft/TRELLIS.2
+      - name: Auto-clean image & generate 1-to-1 .glb via tencent/Hunyuan3D-2 (fallback 2mini)
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
@@ -75,5 +75,5 @@ jobs:
             exit 0
           fi
           CHANGED=$(git diff --cached --name-only | tr '\n' ' ')
-          git commit -m "feat(${{ inputs.project_slug }}): auto-clean cutout & generate 1-to-1 TRELLIS.2 .glb (${CHANGED})"
+          git commit -m "feat(${{ inputs.project_slug }}): auto-clean cutout & generate 1-to-1 Hunyuan3D-2 .glb (${CHANGED})"
           git push origin "HEAD:${{ github.ref_name }}"
