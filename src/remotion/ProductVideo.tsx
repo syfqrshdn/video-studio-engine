@@ -48,6 +48,7 @@ const SlideView: React.FC<{
   readonly cutoutUrl?: string;
   readonly slideDurationInFrames: number;
   readonly loopFadeOpacity?: number;
+  readonly overlayOpacity?: number;
 }> = ({
   project,
   slide,
@@ -59,6 +60,7 @@ const SlideView: React.FC<{
   cutoutUrl,
   slideDurationInFrames,
   loopFadeOpacity = 1,
+  overlayOpacity = 1,
 }) => {
   const fx = resolveSlideCinemaFx(slide, project.motion_preset);
   const copy = slide.copy[variant];
@@ -94,21 +96,23 @@ const SlideView: React.FC<{
         />
       </CinemaFX>
 
-      {slide.layout === "hero_hook" ? (
-        <HeroHookSlide {...layoutProps} />
-      ) : slide.layout === "callout_pointers" ? (
-        <CalloutPointersSlide {...layoutProps} />
-      ) : slide.layout === "comparison_split" ? (
-        <ComparisonSplitSlide {...layoutProps} />
-      ) : slide.layout === "spec_pills" ? (
-        <SpecPillsSlide {...layoutProps} />
-      ) : (
-        <OutroSlide
-          {...layoutProps}
-          closingStyle={project.closing_style}
-          variant={variant}
-        />
-      )}
+      <AbsoluteFill style={{ pointerEvents: "none", opacity: overlayOpacity }}>
+        {slide.layout === "hero_hook" ? (
+          <HeroHookSlide {...layoutProps} />
+        ) : slide.layout === "callout_pointers" ? (
+          <CalloutPointersSlide {...layoutProps} />
+        ) : slide.layout === "comparison_split" ? (
+          <ComparisonSplitSlide {...layoutProps} />
+        ) : slide.layout === "spec_pills" ? (
+          <SpecPillsSlide {...layoutProps} />
+        ) : (
+          <OutroSlide
+            {...layoutProps}
+            closingStyle={project.closing_style}
+            variant={variant}
+          />
+        )}
+      </AbsoluteFill>
     </AbsoluteFill>
   );
 };
@@ -129,6 +133,18 @@ const SeamlessLoopBridge: React.FC<{
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
+  // Hold Slide 1 overlay text until Slide 5 outro text finishes fading out,
+  // preventing any double-flash overlap between closing and opening headlines.
+  const overlayStart = Math.floor(bridgeFrames * 0.45);
+  const overlayOpacity = interpolate(
+    frame,
+    [overlayStart, Math.max(overlayStart + 1, bridgeFrames - 1)],
+    [0, 1],
+    {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+    },
+  );
 
   const imgUrl = assetMap[firstSlide.image];
   const cutUrl = cutoutMap[firstSlide.id] ?? cutoutMap[firstSlide.image];
@@ -145,6 +161,7 @@ const SeamlessLoopBridge: React.FC<{
       cutoutUrl={cutUrl}
       slideDurationInFrames={bridgeFrames}
       loopFadeOpacity={opacity}
+      overlayOpacity={overlayOpacity}
     />
   );
 };

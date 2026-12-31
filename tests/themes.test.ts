@@ -24,6 +24,9 @@ describe("themes & override merging", () => {
     }
     expect(BUILTIN_THEMES.clean_light.is_light).toBe(true);
     expect(BUILTIN_THEMES.dark_blueprint.is_light).toBe(false);
+    expect(BUILTIN_THEMES.dark_blueprint.surface_color).toBe("#121316");
+    expect(BUILTIN_THEMES.dark_blueprint.grid_opacity).toBe(0);
+    expect(BUILTIN_THEMES.dark_blueprint.surface_border).not.toContain("56, 189, 248");
   });
 
   it("deep-merges partial theme_overrides without mutating built-in themes", () => {

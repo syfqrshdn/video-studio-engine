@@ -99,4 +99,39 @@ describe("projectSchema v1 & variant matrix", () => {
     expect(clampTiltDegrees(-9.5)).toBe(-4);
     expect(clampTiltDegrees(2.25)).toBe(2.25);
   });
+
+  it("allows empty or omitted cta_label and empty/omitted depth_text when depth_layer is false", () => {
+    const starter = createStarterProject("belt-demo", "Atlas Belt");
+    const updated = validateProjectJson({
+      ...starter,
+      slides: starter.slides.map((slide, idx) =>
+        idx === starter.slides.length - 1
+          ? {
+              ...slide,
+              depth_layer: false,
+              copy: {
+                en_soft: { ...slide.copy.en_soft, cta_label: "", depth_text: "" },
+                en_hard: {
+                  badge: slide.copy.en_hard.badge,
+                  headline: slide.copy.en_hard.headline,
+                  subheadline: slide.copy.en_hard.subheadline,
+                },
+                bm_soft: { ...slide.copy.bm_soft, cta_label: "", depth_text: "" },
+                bm_hard: {
+                  badge: slide.copy.bm_hard.badge,
+                  headline: slide.copy.bm_hard.headline,
+                },
+              },
+            }
+          : slide,
+      ),
+    });
+
+    const lastSlide = updated.slides[updated.slides.length - 1];
+    expect(lastSlide.depth_layer).toBe(false);
+    expect(lastSlide.copy.en_soft.cta_label).toBe("");
+    expect(lastSlide.copy.en_soft.depth_text).toBe("");
+    expect(lastSlide.copy.en_hard.cta_label).toBeUndefined();
+    expect(lastSlide.copy.en_hard.depth_text).toBeUndefined();
+  });
 });
