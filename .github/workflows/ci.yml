@@ -16,9 +16,6 @@ jobs:
     name: Typecheck, Unit Tests, PWA Build & 60fps Smoke Render
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    permissions:
-      contents: read
-      pull-requests: write
 
     steps:
       - name: Checkout repository
@@ -41,25 +38,7 @@ jobs:
         run: pip install --quiet Pillow pytest
 
       - name: Typecheck TypeScript (src, scripts, studio, tests)
-        id: tsc
-        run: |
-          set +e
-          npm run typecheck > /tmp/tsc.log 2>&1
-          STATUS=$?
-          cat /tmp/tsc.log
-          exit $STATUS
-
-      - name: Report typecheck errors on PR (temp debug)
-        if: failure() && github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          {
-            echo "### Temp Typecheck Diagnostic"
-            echo '```'
-            head -n 80 /tmp/tsc.log || true
-            echo '```'
-          } | gh pr comment "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --body-file -
+        run: npm run typecheck
 
       - name: Run Vitest unit suite
         run: npm test

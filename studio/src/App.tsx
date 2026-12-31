@@ -986,7 +986,7 @@ export const App: React.FC = () => {
                           ...c,
                           callouts: [
                             ...(c.callouts ?? []),
-                            { zone: "mid-left", label: "NEW SPEC", sublabel: "Detail" },
+                            { zone: "mid-left" as const, label: "NEW SPEC", sublabel: "Detail" },
                           ].slice(0, 4),
                         }))
                       }
