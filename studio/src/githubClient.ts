@@ -2,6 +2,11 @@ import {
   validateProjectJson,
   type ProjectConfig,
 } from "@engine/schema/projectSchema";
+import {
+  base64ToBlob,
+  normalizeKeyframeToBase64,
+  yieldToBrowser,
+} from "./imagePipeline";
 
 export type VaultConnection = {
   readonly pat: string;
@@ -9,11 +14,39 @@ export type VaultConnection = {
   readonly branch: string;
 };
 
-export type PendingBinaryUpload = {
+export type PendingKeyframeUpload = {
   /** Path relative to product folder, e.g. "keyframes/01-hero.png" */
   readonly relativePath: string;
-  /** Pure base64 string without data: prefix */
-  readonly base64Content: string;
+  /** Lightweight File/Blob handle normalized & base64-encoded lazily 1-by-1 during push */
+  readonly file: Blob;
+};
+
+export type AtomicPushProgress = {
+  readonly phase: "preparing" | "uploading" | "finalizing";
+  /** 1-based index of current image blob during uploading phase */
+  readonly current: number;
+  /** Total number of image blobs queued for sequential upload */
+  readonly total: number;
+  /** Human-readable label shown in Studio UI (e.g. "Uploading 1/5...") */
+  readonly label: string;
+  readonly relativePath?: string;
+};
+
+export type AtomicPushOptions = {
+  readonly onProgress?: (progress: AtomicPushProgress) => void;
+  /** Optional encoder override (defaults to max 1080x1920 `normalizeKeyframeToBase64`) */
+  readonly encodeFile?: (
+    file: Blob,
+    relativePath: string,
+  ) => Promise<{ readonly base64: string }>;
+  /** Optional yield hook between sequential uploads (defaults to `yieldToBrowser`) */
+  readonly yieldBetweenUploads?: () => Promise<void>;
+};
+
+export type VaultLoadProgress = {
+  readonly current: number;
+  readonly total: number;
+  readonly label: string;
 };
 
 export type WorkflowJobSummary = {
@@ -155,11 +188,13 @@ export async function listVaultProducts(
 }
 
 /**
- * Loads `products/<slug>/project.json` and keyframe blob data URLs from the Vault.
+ * Loads `products/<slug>/project.json` and fetches keyframe blobs sequentially
+ * (1-by-1) as lightweight `blob:` object URLs instead of base64 Data URLs.
  */
 export async function loadVaultProduct(
   conn: VaultConnection,
   slug: string,
+  options: { readonly onProgress?: (progress: VaultLoadProgress) => void } = {},
 ): Promise<{
   readonly project: ProjectConfig;
   readonly assetMap: Record<string, string>;
@@ -176,36 +211,44 @@ export async function loadVaultProduct(
   const assetMap: Record<string, string> = {};
   const uniqueImages = [...new Set(project.slides.map((s) => s.image))];
 
-  await Promise.all(
-    uniqueImages.map(async (relPath) => {
-      const cleanRel = relPath.replace(/^\/+/, "");
-      try {
-        const meta = await ghFetch<{ sha: string; content?: string }>(
+  for (let i = 0; i < uniqueImages.length; i += 1) {
+    const relPath = uniqueImages[i];
+    const cleanRel = relPath.replace(/^\/+/, "");
+    options.onProgress?.({
+      current: i + 1,
+      total: uniqueImages.length,
+      label: `Loading keyframe ${i + 1}/${uniqueImages.length}...`,
+    });
+
+    try {
+      const meta = await ghFetch<{ sha: string; content?: string }>(
+        conn,
+        `/repos/${owner}/${name}/contents/products/${encodeURIComponent(slug)}/${cleanRel}?ref=${ref}`,
+      );
+      let b64: string | null = meta.content?.replace(/\s+/g, "") ?? "";
+      if (!b64 && meta.sha) {
+        const blob = await ghFetch<{ content: string }>(
           conn,
-          `/repos/${owner}/${name}/contents/products/${encodeURIComponent(slug)}/${cleanRel}?ref=${ref}`,
+          `/repos/${owner}/${name}/git/blobs/${meta.sha}`,
         );
-        let b64 = meta.content?.replace(/\s+/g, "") ?? "";
-        if (!b64 && meta.sha) {
-          const blob = await ghFetch<{ content: string }>(
-            conn,
-            `/repos/${owner}/${name}/git/blobs/${meta.sha}`,
-          );
-          b64 = blob.content.replace(/\s+/g, "");
-        }
-        if (b64) {
-          const lower = cleanRel.toLowerCase();
-          const mime = lower.endsWith(".jpg") || lower.endsWith(".jpeg")
+        b64 = blob.content.replace(/\s+/g, "");
+      }
+      if (b64) {
+        const lower = cleanRel.toLowerCase();
+        const mime =
+          lower.endsWith(".jpg") || lower.endsWith(".jpeg")
             ? "image/jpeg"
             : lower.endsWith(".webp")
               ? "image/webp"
               : "image/png";
-          assetMap[relPath] = `data:${mime};base64,${b64}`;
-        }
-      } catch {
-        // Missing image renders cleanly via DepthStage fallback until uploaded
+        const binaryBlob = base64ToBlob(b64, mime);
+        b64 = null;
+        assetMap[relPath] = URL.createObjectURL(binaryBlob);
       }
-    }),
-  );
+    } catch {
+      // Missing image renders cleanly via DepthStage fallback until uploaded
+    }
+  }
 
   return { project, assetMap };
 }
@@ -213,16 +256,33 @@ export async function loadVaultProduct(
 /**
  * Commits `project.json` + all uploaded/changed keyframes in a SINGLE atomic
  * Git Data API commit (blobs -> tree -> commit -> ref) so GitHub Actions triggers once.
+ *
+ * Keyframe images are normalized (max 1080x1920) and uploaded strictly sequentially
+ * (1-by-1, never `Promise.all`) with immediate buffer release between blobs to stay
+ * well within iOS Safari WebContent memory limits.
  */
 export async function atomicPushProduct(
   conn: VaultConnection,
   project: ProjectConfig,
-  uploads: readonly PendingBinaryUpload[],
+  uploads: readonly PendingKeyframeUpload[],
   commitMessage: string,
+  options: AtomicPushOptions = {},
 ): Promise<{ readonly commitSha: string }> {
   const { owner, name } = splitOwnerRepo(conn.repo);
   const slug = project.product_slug;
   const branchRef = `heads/${conn.branch}`;
+  const encodeFile =
+    options.encodeFile ??
+    ((file: Blob, relativePath: string) =>
+      normalizeKeyframeToBase64(file, relativePath));
+  const yieldStep = options.yieldBetweenUploads ?? yieldToBrowser;
+
+  options.onProgress?.({
+    phase: "preparing",
+    current: 0,
+    total: uploads.length,
+    label: "Fetching repository HEAD...",
+  });
 
   // 1. Get HEAD commit SHA
   const refData = await ghFetch<{ object: { sha: string } }>(
@@ -238,13 +298,20 @@ export async function atomicPushProduct(
   );
   const baseTreeSha = commitData.tree.sha;
 
-  // 3. Create blobs for project.json + every uploaded binary keyframe
+  // 3. Create blobs for project.json + every uploaded keyframe strictly 1-by-1
   const treeEntries: Array<{
     path: string;
     mode: "100644";
     type: "blob";
     sha: string;
   }> = [];
+
+  options.onProgress?.({
+    phase: "preparing",
+    current: 0,
+    total: uploads.length,
+    label: "Uploading project.json...",
+  });
 
   const jsonBlob = await ghFetch<{ sha: string }>(
     conn,
@@ -264,26 +331,59 @@ export async function atomicPushProduct(
     sha: jsonBlob.sha,
   });
 
-  for (const file of uploads) {
-    const cleanRel = file.relativePath.replace(/^\/+/, "");
+  for (let idx = 0; idx < uploads.length; idx += 1) {
+    const upload = uploads[idx];
+    const cleanRel = upload.relativePath.replace(/^\/+/, "");
+    options.onProgress?.({
+      phase: "uploading",
+      current: idx + 1,
+      total: uploads.length,
+      label: `Uploading ${idx + 1}/${uploads.length}...`,
+      relativePath: cleanRel,
+    });
+
+    // Yield before normalization so the UI immediately paints `Uploading k/N...`
+    await yieldStep();
+
+    let encoded: { readonly base64: string } | null = await encodeFile(
+      upload.file,
+      cleanRel,
+    );
+    let bodyJson: string | null = JSON.stringify({
+      content: encoded.base64,
+      encoding: "base64",
+    });
+    // Release base64 string reference before awaiting network response
+    encoded = null;
+
     const binBlob = await ghFetch<{ sha: string }>(
       conn,
       `/repos/${owner}/${name}/git/blobs`,
       {
         method: "POST",
-        body: JSON.stringify({
-          content: file.base64Content,
-          encoding: "base64",
-        }),
+        body: bodyJson,
       },
     );
+    // Release serialized payload immediately after the blob request finishes
+    bodyJson = null;
+
     treeEntries.push({
       path: `products/${slug}/${cleanRel}`,
       mode: "100644",
       type: "blob",
       sha: binBlob.sha,
     });
+
+    // Give WebKit/JSC a clean turn to reclaim the released buffer before next image
+    await yieldStep();
   }
+
+  options.onProgress?.({
+    phase: "finalizing",
+    current: uploads.length,
+    total: uploads.length,
+    label: "Creating atomic commit...",
+  });
 
   // 4. Create tree
   const newTree = await ghFetch<{ sha: string }>(
