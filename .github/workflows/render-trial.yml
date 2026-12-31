@@ -84,7 +84,12 @@ jobs:
         run: |
           PRODUCT_DIR="public/projects/${{ inputs.project_slug }}/product"
           if [ -d "${PRODUCT_DIR}" ]; then
-            node scripts/clean-image.mjs --slug "${{ inputs.project_slug }}" --product-only --skip-existing
+            NEEDS_BG=$(python3 -c 'import os,sys; p=sys.argv[1]; c=os.path.join(p,"clean"); exts={".png",".jpg",".jpeg",".webp"}; print("yes" if any(not os.path.exists(os.path.join(c,os.path.splitext(f)[0]+".png")) for f in os.listdir(p) if os.path.splitext(f)[1].lower() in exts) else "no")' "${PRODUCT_DIR}")
+            if [ "${NEEDS_BG}" = "yes" ]; then
+              echo "New product photos detected — installing rembg[cpu] for studio-grade AI cutout extraction..."
+              python3 -m pip install --quiet --upgrade "rembg[cpu]" onnxruntime pillow
+            fi
+            node scripts/clean-image.mjs --slug "${{ inputs.project_slug }}" --product-only --skip-existing --require-alpha
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add "${PRODUCT_DIR}/clean/"
