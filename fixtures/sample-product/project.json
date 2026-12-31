@@ -1,0 +1,199 @@
+{
+  "schema_version": "1.0",
+  "product_slug": "sample-product",
+  "product_name": "Apex Carbon Lever Belt",
+  "render_mode": "final",
+  "render_targets": ["all"],
+  "theme": "dark_blueprint",
+  "motion_preset": "sleek_tech",
+  "closing_style": "angle_aware",
+  "slides": [
+    {
+      "id": "slide-01-hook",
+      "image": "keyframes/01-hero.png",
+      "duration_sec": 2.8,
+      "layout": "hero_hook",
+      "depth_layer": true,
+      "auto_studio": false,
+      "depth_config": {
+        "parallax_strength": 0.45,
+        "light_sweep_angle": 28,
+        "depth_text_opacity": 0.22,
+        "cutout_feather": 1.5
+      },
+      "sfx": {
+        "enter": "sub_hit",
+        "accent": "none",
+        "exit": "whoosh"
+      },
+      "copy": {
+        "en_soft": {
+          "badge": "REAL HARDWARE",
+          "headline": "BUILT FOR MAX BRACE.",
+          "subheadline": "10mm suede. Zero flex under load.",
+          "depth_text": "PRO SPEC"
+        },
+        "en_hard": {
+          "badge": "RESTOCK LIVE",
+          "headline": "STOP LOSING CORE TENSION.",
+          "subheadline": "Lock in tight in under 1 second.",
+          "depth_text": "UPGRADE",
+          "promo_pill": "FREE GEAR BAG"
+        },
+        "bm_soft": {
+          "badge": "SPESIFIKASI SEBENAR",
+          "headline": "DIREKA UNTUK BRACE MAKSIMUM.",
+          "subheadline": "Suede 10mm. Kukuh di bawah beban.",
+          "depth_text": "PRO SPEC"
+        },
+        "bm_hard": {
+          "badge": "STOK TERHAD",
+          "headline": "ELAK CORE LONGGAR SEMASA SQUAT.",
+          "subheadline": "Kunci ketat dalam 1 saat.",
+          "depth_text": "NAIK TARAF",
+          "promo_pill": "PERCUMA BEG GEAR"
+        }
+      }
+    },
+    {
+      "id": "slide-02-callouts",
+      "image": "keyframes/02-detail.png",
+      "duration_sec": 3.0,
+      "layout": "callout_pointers",
+      "depth_layer": true,
+      "auto_studio": false,
+      "depth_config": {
+        "parallax_strength": 0.5,
+        "light_sweep_angle": 32,
+        "depth_text_opacity": 0.2,
+        "cutout_feather": 1.5
+      },
+      "sfx": {
+        "enter": "metallic_snap",
+        "accent": "ui_tick",
+        "exit": "whoosh"
+      },
+      "copy": {
+        "en_soft": {
+          "badge": "DETAIL CHECK",
+          "headline": "1-SECOND MATTE LEVER",
+          "depth_text": "PRECISION",
+          "callouts": [
+            {
+              "zone": "top-left",
+              "label": "MATTE LEVER",
+              "sublabel": "Instant snap release"
+            },
+            {
+              "zone": "bottom-right",
+              "label": "CRIMSON SUEDE",
+              "sublabel": "Non-slip interior grip"
+            }
+          ]
+        },
+        "en_hard": {
+          "badge": "ZERO STRUGGLE",
+          "headline": "LOCKED EVERY SINGLE REP",
+          "depth_text": "LOCKED",
+          "callouts": [
+            {
+              "zone": "top-left",
+              "label": "STEEL LEVER",
+              "sublabel": "Consistent tightness"
+            },
+            {
+              "zone": "bottom-right",
+              "label": "10CM UNIFORM",
+              "sublabel": "Competition compliant"
+            }
+          ]
+        },
+        "bm_soft": {
+          "badge": "SEMAKAN BUTIRAN",
+          "headline": "TUAS MATTE 1 SAAT",
+          "depth_text": "TEPAT",
+          "callouts": [
+            {
+              "zone": "top-left",
+              "label": "TUAS MATTE",
+              "sublabel": "Lepas pantas 1 saat"
+            },
+            {
+              "zone": "bottom-right",
+              "label": "SUEDE MERAH",
+              "sublabel": "Cengkaman dalaman kukuh"
+            }
+          ]
+        },
+        "bm_hard": {
+          "badge": "TIADA LAGI SUSAH",
+          "headline": "KUNCI KETAT SETIAP SET",
+          "depth_text": "KUKUH",
+          "callouts": [
+            {
+              "zone": "top-left",
+              "label": "TUAS KELULI",
+              "sublabel": "Ketegangan konsisten"
+            },
+            {
+              "zone": "bottom-right",
+              "label": "LEBAR 10CM",
+              "sublabel": "Patuh piawaian pertandingan"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "slide-03-outro",
+      "image": "keyframes/03-outro.png",
+      "duration_sec": 2.8,
+      "layout": "outro",
+      "depth_layer": true,
+      "auto_studio": false,
+      "depth_config": {
+        "parallax_strength": 0.4,
+        "light_sweep_angle": 24,
+        "depth_text_opacity": 0.24,
+        "cutout_feather": 1.5
+      },
+      "sfx": {
+        "enter": "riser",
+        "accent": "chime",
+        "exit": "none"
+      },
+      "copy": {
+        "en_soft": {
+          "badge": "SIZING TIP",
+          "headline": "MEASURE AT BELLY BUTTON",
+          "subheadline": "Check the full size chart below",
+          "depth_text": "READY",
+          "cta_label": "View sizing & specs"
+        },
+        "en_hard": {
+          "badge": "READY STOCK",
+          "headline": "UPGRADE YOUR BRACE TODAY",
+          "subheadline": "10mm & 13mm available now",
+          "depth_text": "SHOP",
+          "cta_label": "Tap Yellow Basket",
+          "promo_pill": "FREE GEAR BAG INCLUDED"
+        },
+        "bm_soft": {
+          "badge": "TIP SAIZ",
+          "headline": "UKUR DI PARAS PUSAT",
+          "subheadline": "Semak carta saiz penuh di bawah",
+          "depth_text": "SEDIA",
+          "cta_label": "Lihat saiz & spesifikasi"
+        },
+        "bm_hard": {
+          "badge": "STOK SEDIA",
+          "headline": "NAIK TARAF BRACE HARI INI",
+          "subheadline": "Pilihan 10mm & 13mm tersedia",
+          "depth_text": "BELI",
+          "cta_label": "Tekan Beg Kuning",
+          "promo_pill": "PERCUMA BEG GEAR"
+        }
+      }
+    }
+  ]
+}

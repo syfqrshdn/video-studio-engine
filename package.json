@@ -1,50 +1,40 @@
 {
-  "name": "tiktok-video-hq",
+  "name": "video-studio-engine",
   "version": "1.0.0",
-  "description": "100% iPhone-operable TikTok Affiliate Video Making HQ powered by Remotion & GitHub Actions",
-  "private": true,
-  "license": "UNLICENSED",
+  "description": "Reusable 60fps TikTok Shop product-launch video engine and iPhone/iPad Web Studio PWA",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
-    "dev": "remotion studio",
-    "build": "remotion bundle",
+    "dev:studio": "vite --host",
+    "build:studio": "vite build",
+    "render:variant": "tsx scripts/render_variant.ts",
+    "validate:project": "tsx src/schema/projectSchema.ts",
+    "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint src && tsc --noEmit",
-    "render:trial": "node scripts/render-trial.mjs",
-    "generate:3d": "node scripts/image-to-3d.mjs",
-    "clean:image": "node scripts/clean-image.mjs"
+    "smoke:render": "tsx scripts/smoke_render.ts",
+    "audit": "npm run typecheck && npm test && npm run build:studio && npm run smoke:render"
   },
   "dependencies": {
-    "@gradio/client": "^2.5.1",
-    "@react-three/drei": "10.7.9",
-    "@react-three/fiber": "9.2.0",
+    "@remotion/bundler": "4.0.552",
     "@remotion/cli": "4.0.552",
-    "@remotion/effects": "4.0.552",
-    "@remotion/google-fonts": "4.0.552",
-    "@remotion/paths": "4.0.552",
-    "@remotion/sfx": "4.0.552",
-    "@remotion/shapes": "4.0.552",
-    "@remotion/three": "4.0.552",
-    "@remotion/transitions": "4.0.552",
-    "react": "19.3.1",
-    "react-dom": "19.3.1",
+    "@remotion/player": "4.0.552",
+    "@remotion/renderer": "4.0.552",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
     "remotion": "4.0.552",
-    "sharp": "0.35.6",
-    "three": "0.185.0",
-    "zod": "4.6.7"
-  },
-  "optionalDependencies": {
-    "@imgly/background-removal-node": "^1.4.5"
+    "zod": "^3.24.2"
   },
   "devDependencies": {
-    "@remotion/eslint-config-flat": "4.0.552",
-    "@types/react": "19.3.0",
-    "@types/three": "0.185.0",
-    "@types/web": "0.0.166",
-    "eslint": "10.15.0",
-    "prettier": "3.8.1",
-    "typescript": "5.9.3"
-  },
-  "engines": {
-    "node": "^20.19.0 || ^22.13.0 || >=24"
+    "@types/node": "^22.15.0",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.5.2",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.2.4"
   }
 }

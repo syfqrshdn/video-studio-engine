@@ -1,0 +1,173 @@
+import type React from "react";
+import { AbsoluteFill, Img, interpolate, useCurrentFrame } from "remotion";
+import { CANVAS_HEIGHT, CANVAS_WIDTH } from "../presets/safeZones";
+import type { ResolvedCinemaFx, SlideConfig } from "../schema/projectSchema";
+import type { ResolvedTheme } from "../themes/themes";
+
+export type DepthStageProps = {
+  readonly slide: SlideConfig;
+  readonly theme: ResolvedTheme;
+  readonly fx: ResolvedCinemaFx;
+  readonly imageUrl?: string;
+  readonly cutoutUrl?: string;
+  readonly depthText?: string;
+  readonly slideDurationInFrames: number;
+};
+
+/**
+ * 100% Pixel-Exact 9:16 Depth Compositor.
+ *
+ * Layer stack (back -> front):
+ *   1. Untouched lossless 9:16 source plate (or studio backdrop when auto_studio=true + cutout exists)
+ *   2. Subtle theme blueprint grid + vignette atmosphere
+ *   3. Z-space kinetic depth_text + diagonal studio light sweep (strictly BEHIND foreground cutout)
+ *   4. Extracted BiRefNet foreground product cutout with subtle parallax drift (zero texture warping)
+ */
+export const DepthStage: React.FC<DepthStageProps> = ({
+  slide,
+  theme,
+  fx,
+  imageUrl,
+  cutoutUrl,
+  depthText,
+  slideDurationInFrames,
+}) => {
+  const frame = useCurrentFrame();
+  const progress = interpolate(
+    frame,
+    [0, Math.max(1, slideDurationInFrames - 1)],
+    [0, 1],
+    { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
+  );
+
+  const cfg = slide.depth_config;
+  const hasCutout = Boolean(slide.depth_layer && cutoutUrl);
+  const parallaxPx = cfg.parallax_strength * 18;
+  const bgShiftX = interpolate(progress, [0, 1], [-parallaxPx * 0.45, parallaxPx * 0.45]);
+  const textShiftX = interpolate(progress, [0, 1], [parallaxPx * 1.4, -parallaxPx * 1.4]);
+  const fgShiftX = hasCutout
+    ? interpolate(progress, [0, 1], [parallaxPx * 0.5, -parallaxPx * 0.5])
+    : 0;
+  const fgShiftY = hasCutout
+    ? interpolate(progress, [0, 1], [parallaxPx * 0.25, -parallaxPx * 0.25])
+    : 0;
+
+  const sweepPosition = interpolate(progress, [0, 1], [-55, 155]);
+
+  return (
+    <AbsoluteFill style={{ backgroundColor: theme.bg_color, overflow: "hidden" }}>
+      {/* Layer 1: Untouched 9:16 background plate (or optional clean studio gradient when auto_studio=true) */}
+      {slide.auto_studio && hasCutout ? (
+        <AbsoluteFill
+          style={{
+            background: `radial-gradient(circle at 50% 42%, ${theme.surface_color} 0%, ${theme.bg_color} 78%)`,
+          }}
+        />
+      ) : imageUrl ? (
+        <AbsoluteFill
+          style={{
+            transform: `translate3d(${bgShiftX.toFixed(2)}px, 0px, 0px) scale(1.03)`,
+          }}
+        >
+          <Img
+            src={imageUrl}
+            style={{
+              width: CANVAS_WIDTH,
+              height: CANVAS_HEIGHT,
+              objectFit: "cover",
+            }}
+          />
+        </AbsoluteFill>
+      ) : (
+        <AbsoluteFill
+          style={{
+            background: `linear-gradient(160deg, ${theme.surface_color} 0%, ${theme.bg_color} 100%)`,
+          }}
+        />
+      )}
+
+      {/* Layer 2: Subtle Theme CAD Blueprint Grid & Depth Vignette */}
+      <AbsoluteFill
+        style={{
+          backgroundImage: `linear-gradient(to right, ${theme.grid_color} 1px, transparent 1px), linear-gradient(to bottom, ${theme.grid_color} 1px, transparent 1px)`,
+          backgroundSize: "72px 72px",
+          opacity: theme.grid_opacity,
+          pointerEvents: "none",
+        }}
+      />
+      <AbsoluteFill
+        style={{
+          background: `linear-gradient(180deg, ${theme.vignette_color} 0%, rgba(0,0,0,0) 28%, rgba(0,0,0,0) 64%, ${theme.vignette_color} 100%)`,
+          pointerEvents: "none",
+        }}
+      />
+
+      {/* Layer 3: Z-space giant kinetic depth text (strictly BEHIND cutout when depth_layer=true) */}
+      {depthText ? (
+        <AbsoluteFill
+          style={{
+            justifyContent: "center",
+            alignItems: "center",
+            pointerEvents: "none",
+            transform: `translate3d(${textShiftX.toFixed(2)}px, -110px, 0px)`,
+          }}
+        >
+          <div
+            style={{
+              fontFamily: theme.font_display,
+              fontSize: 196,
+              fontWeight: 900,
+              letterSpacing: "-0.04em",
+              lineHeight: 0.9,
+              textTransform: "uppercase",
+              textAlign: "center",
+              color: theme.accent_color,
+              opacity: cfg.depth_text_opacity,
+              whiteSpace: "nowrap",
+              userSelect: "none",
+            }}
+          >
+            {depthText}
+          </div>
+        </AbsoluteFill>
+      ) : null}
+
+      {/* Layer 3b: Subtle procedural studio light sweep behind the foreground cutout */}
+      {fx.light_sweep ? (
+        <AbsoluteFill style={{ pointerEvents: "none", overflow: "hidden" }}>
+          <div
+            style={{
+              position: "absolute",
+              top: "-30%",
+              bottom: "-30%",
+              left: `${sweepPosition.toFixed(2)}%`,
+              width: 260,
+              transform: `rotate(${cfg.light_sweep_angle}deg)`,
+              background: `linear-gradient(90deg, transparent 0%, ${theme.light_sweep_color} 50%, transparent 100%)`,
+            }}
+          />
+        </AbsoluteFill>
+      ) : null}
+
+      {/* Layer 4: Razor-sharp BiRefNet foreground product cutout composited ON TOP */}
+      {hasCutout && cutoutUrl ? (
+        <AbsoluteFill
+          style={{
+            transform: `translate3d(${fgShiftX.toFixed(2)}px, ${fgShiftY.toFixed(2)}px, 0px) scale(1.03)`,
+            filter: "drop-shadow(0px 24px 36px rgba(0, 0, 0, 0.42))",
+            pointerEvents: "none",
+          }}
+        >
+          <Img
+            src={cutoutUrl}
+            style={{
+              width: CANVAS_WIDTH,
+              height: CANVAS_HEIGHT,
+              objectFit: "cover",
+            }}
+          />
+        </AbsoluteFill>
+      ) : null}
+    </AbsoluteFill>
+  );
+};

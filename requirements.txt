@@ -1,0 +1,4 @@
+rembg[cpu]>=2.0.60
+Pillow>=10.4.0
+onnxruntime>=1.19.0
+pytest>=8.3.0
