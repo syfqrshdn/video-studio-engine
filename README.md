@@ -1,22 +1,84 @@
-# tiktok-video-hq
+# `video-studio-engine` (v1.0.0)
 
-Permanent, **100% iPhone-operable** TikTok Affiliate Video Making HQ powered by Remotion (`4.0.552`) and GitHub Actions.
+Public, reusable **60fps TikTok Shop product-launch video engine** and **iPhone/iPad Web Studio PWA** powered by Remotion 4, MIT-licensed BiRefNet depth cutouts, deterministic procedural SFX synthesis, and FFmpeg `-14 LUFS` mastering.
 
-## 1-Tap iPhone Cloud Render
-1. Open this repo in the **GitHub Mobile app** (or iOS Safari).
-2. Tap **Actions → Render Trial (iPhone Cloud Renderer) → Run workflow**.
-3. Choose:
-   - `composition_id`: e.g. `TemplateT01` or `TemplateT02`
-   - `project_slug`: e.g. `_template`
-   - `trial_id`: e.g. `t01` or `t02`
-   - `output_tier`: `trial` (or `final` only after approving a trial)
-4. Download artifact **`<slug>-<trial_id>-review`** straight into iOS Files/Photos. It contains:
-   - `tXX-audit-sheet.png` — 3×2 pinch-zoomable TikTok safe-zone contact sheet (`showSafeZones: true`)
-   - `tXX.mp4` (or `<slug>-final.mp4`) — Clean 1080×1920, 60fps, H.264 (`yuv420p`, `+faststart`, `showSafeZones: false`)
+---
 
-## Studio Architecture
-- `AGENTS.md` & `.agents/` — Studio constitution, compliance rules, specialist agents, and reusable workflows.
-- `src/engine/` — 100% UI-agnostic engine (`safeZones`, `SafeZoneGuide`, `timelineMath`, `MediaStage`, `AudioRig`).
-- `src/styles/` — Swappable Style Kits (`_starter-blueprint`, `_starter-minimal`, `_starter-native-ugc`, plus any custom kits).
-- `src/projects/<slug>/` — Product `brief.md`, shared `copy.ts`, `TRIAL_LOG.md`, and non-destructive `trials/tXX/` folders.
-- `scripts/render-trial.mjs` — Shared local + CI render helper (`npm run render:trial -- --slug _template --trial t01 --comp TemplateT01`).
+## Core Architecture
+
+- **100% Pixel-Exact Product Fidelity:** Untouched lossless 9:16 keyframes, bounded 3D camera tilt (`<= 4 deg`), and rack-focus settling to `0px` blur so stitching, suede grain, and logos remain sharp.
+- **Commercial-Safe Cutouts Only:** Python `scripts/generate_cutouts.py` strictly enforces MIT-licensed `birefnet-general` with SHA-256 hash caching.
+- **Shared Core Parity:** The iPhone/iPad Web Studio PWA (`@remotion/player`) executes the exact same `src/remotion/`, `src/themes/`, `src/presets/`, and `src/audio/` modules used by the headless GitHub Actions renderer.
+- **Zero External Audio Assets:** Deterministic 48kHz 16-bit stereo PCM SFX synthesizer (`sub_hit`, `metallic_snap`, `ui_tick`, `whoosh`, `riser`, `chime`, `none`) mastered to `-14 LUFS` / `-1.0 dBTP` with an automatic silent-track guard.
+- **Raw Direct-Download MP4 Releases:** Publishes raw H.264 High `yuv420p` `+faststart` `.mp4` files directly on GitHub Releases (no ZIP archives) for 1-tap saving to iPhone Photos.
+
+---
+
+## Quick Start
+
+```bash
+npm install
+npm run typecheck
+npm test
+pytest -v
+npm run build:studio
+npm run smoke:render
+```
+
+Run the mobile Web Studio locally:
+
+```bash
+npm run dev:studio
+```
+
+---
+
+## Consuming via Smart Track (`@v1`) from a Product Vault (`tiktok-video-hq`)
+
+Add `.github/workflows/render.yml` inside your lightweight Product Vault repo:
+
+```yaml
+name: Render TikTok Shop Product
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "products/**"
+  workflow_dispatch:
+    inputs:
+      product_slug:
+        description: "Product slug under products/ (blank = auto-detect)"
+        required: false
+        type: string
+      render_mode_override:
+        description: "Optional override: draft | final"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  render:
+    uses: syfqrshdn/video-studio-engine/.github/workflows/render-product.yml@v1
+    with:
+      product_slug: ${{ inputs.product_slug }}
+      render_mode_override: ${{ inputs.render_mode_override }}
+      engine_ref: "v1"
+```
+
+---
+
+## Smart Track Release Tagging
+
+After verifying `npm run audit` and `pytest` on `main`:
+
+```bash
+git tag -a v1.0.0 -m "Release video-studio-engine v1.0.0"
+git tag -f v1 v1.0.0
+git push origin v1.0.0
+git push -f origin v1
+```
+
+See [docs/PRODUCT_SCHEMA.md](docs/PRODUCT_SCHEMA.md) for the complete `project.json` v1 specification and [AGENTS.md](AGENTS.md) for all engineering invariants.
