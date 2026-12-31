@@ -22,7 +22,9 @@
  *   --space <id-or-url>     Override HF Space ID or URL (default: microsoft/TRELLIS.2)
  *   --space-url <url>       Alias for --space
  *   --seed <number>         Optional deterministic seed (default: 0)
- *   --resolution <val>      Optional resolution override ("512" | "1024" | "1536")
+ *   --resolution <val>      Resolution tier ("512" | "1024" | "1536", default: "512" for ZeroGPU free-tier limits)
+ *   --texture-size <n>      Baked PBR texture size in px (default: 1024)
+ *   --decimation-target <n> Target mesh face count for GLB export (default: 200000)
  *   --no-clean              Skip local scripts/clean-image.mjs preprocessing
  *   --dry-run               Validate token & paths without calling TRELLIS.2
  */
@@ -41,7 +43,9 @@ function parseArgs(argv) {
     output: "",
     space: process.env.TRELLIS_SPACE_URL || DEFAULT_SPACE,
     seed: 0,
-    resolution: "",
+    resolution: "512",
+    textureSize: 1024,
+    decimationTarget: 200000,
     dryRun: false,
     noClean: false,
   };
@@ -54,12 +58,15 @@ function parseArgs(argv) {
     else if (token === "--space" || token === "--space-url") {
       args.space = (argv[++i] ?? "").trim();
     } else if (token === "--seed") args.seed = Number(argv[++i] ?? "0");
-    else if (token === "--resolution") args.resolution = (argv[++i] ?? "").trim();
-    else if (token === "--dry-run") args.dryRun = true;
+    else if (token === "--resolution") args.resolution = (argv[++i] ?? "512").trim();
+    else if (token === "--texture-size") args.textureSize = Number(argv[++i] ?? "1024");
+    else if (token === "--decimation-target") {
+      args.decimationTarget = Number(argv[++i] ?? "200000");
+    } else if (token === "--dry-run") args.dryRun = true;
     else if (token === "--no-clean") args.noClean = true;
     else if (token === "--help" || token === "-h") {
       console.log(
-        "Usage: HF_TOKEN=hf_xxx node scripts/image-to-3d.mjs --slug <slug> [--image <filename>] [--output <name.glb>] [--seed <n>] [--resolution 1024] [--no-clean] [--dry-run]",
+        "Usage: HF_TOKEN=hf_xxx node scripts/image-to-3d.mjs --slug <slug> [--image <filename>] [--output <name.glb>] [--seed <n>] [--resolution 512] [--texture-size 1024] [--decimation-target 200000] [--no-clean] [--dry-run]",
       );
       process.exit(0);
     } else {
@@ -194,9 +201,13 @@ function findEndpoint(namedEndpoints, candidates) {
 
 /**
  * Builds a Gradio payload matching the live endpoint's `view_api()` parameters.
- * Uses parameter defaults for every unspecified control and injects our image/seed/resolution.
+ * Uses parameter defaults for unspecified controls and applies ZeroGPU-safe
+ * overrides (resolution="512", texture_size=1024, decimation_target=200000).
  */
-function buildEndpointPayload(endpointDef, { imageRef, seed, resolution }) {
+function buildEndpointPayload(
+  endpointDef,
+  { imageRef, seed, resolution, textureSize, decimationTarget },
+) {
   const params = Array.isArray(endpointDef?.parameters)
     ? endpointDef.parameters
     : [];
@@ -212,17 +223,55 @@ function buildEndpointPayload(endpointDef, { imageRef, seed, resolution }) {
 
   for (const param of params) {
     const key = param.parameter_name;
+    const keyLower = String(key ?? "").toLowerCase();
+    const labelLower = String(param.label ?? "").toLowerCase();
     let value = param.parameter_has_default ? param.parameter_default : null;
 
     if (!attachedImage && imageRef && isImageParameter(param)) {
       value = imageRef;
       attachedImage = true;
-    } else if (key === "seed" && Number.isFinite(seed)) {
+    } else if (keyLower === "seed" && Number.isFinite(seed)) {
       value = seed;
-    } else if (key === "randomize_seed") {
+    } else if (keyLower === "randomize_seed") {
       value = false;
-    } else if (key === "resolution" && resolution) {
-      value = resolution;
+    } else if (
+      resolution &&
+      (keyLower === "resolution" ||
+        keyLower === "res" ||
+        keyLower === "pipeline_type" ||
+        labelLower === "resolution")
+    ) {
+      value =
+        typeof param.parameter_default === "number"
+          ? Number(resolution)
+          : String(resolution);
+    } else if (
+      Number.isFinite(textureSize) &&
+      (keyLower === "texture_size" ||
+        keyLower === "tex_size" ||
+        labelLower.includes("texture size"))
+    ) {
+      value =
+        typeof param.parameter_default === "string"
+          ? String(textureSize)
+          : Number(textureSize);
+    } else if (
+      Number.isFinite(decimationTarget) &&
+      (keyLower === "decimation_target" ||
+        keyLower === "target_faces" ||
+        keyLower.includes("decimation") ||
+        labelLower.includes("decimation"))
+    ) {
+      value =
+        typeof param.parameter_default === "string"
+          ? String(decimationTarget)
+          : Number(decimationTarget);
+    } else if (
+      (keyLower.endsWith("_sampling_steps") || keyLower.endsWith("_steps")) &&
+      typeof value === "number" &&
+      value > 12
+    ) {
+      value = 12;
     }
 
     if (key) {
@@ -287,11 +336,29 @@ function findGlbReference(value, spaceOrigin) {
   return null;
 }
 
+function formatPayloadForLog(payload) {
+  const sanitize = (v) => {
+    if (v && typeof v === "object") {
+      if ("path" in v || "url" in v || "meta" in v) {
+        return `<file:${v.orig_name ?? v.path ?? v.url ?? "image"}>`;
+      }
+    }
+    return v;
+  };
+  if (Array.isArray(payload)) {
+    return JSON.stringify(payload.map(sanitize));
+  }
+  const cleanObj = {};
+  for (const [k, v] of Object.entries(payload ?? {})) {
+    cleanObj[k] = sanitize(v);
+  }
+  return JSON.stringify(cleanObj);
+}
+
 async function runGradioStep(client, endpointName, payload, stepLabel) {
-  const summary = Array.isArray(payload)
-    ? `[${payload.length} positional args]`
-    : `{ ${Object.keys(payload).join(", ")} }`;
-  console.log(`\n→ [Step] ${stepLabel}: ${endpointName} ${summary}`);
+  console.log(
+    `\n→ [Step] ${stepLabel}: ${endpointName} ${formatPayloadForLog(payload)}`,
+  );
 
   try {
     const result = await client.predict(endpointName, payload);
@@ -362,6 +429,9 @@ async function main() {
   console.log(`  Source image : ${rawInputImagePath}`);
   console.log(`  Target GLB   : ${outPath}`);
   console.log(`  Space target : ${args.space}`);
+  console.log(
+    `  ZeroGPU opts : resolution=${args.resolution}, texture_size=${args.textureSize}, decimation_target=${args.decimationTarget}`,
+  );
 
   let inputImagePath = rawInputImagePath;
   const alreadyClean = rawInputImagePath.includes(
@@ -416,13 +486,20 @@ async function main() {
       ? args.space.replace(/\/+$/, "")
       : "https://microsoft-trellis-2.hf.space");
 
+  const sharedOverrides = {
+    seed: args.seed,
+    resolution: args.resolution,
+    textureSize: args.textureSize,
+    decimationTarget: args.decimationTarget,
+  };
+
   // Step 1: /start_session (creates req.session_hash user_dir on the Space)
   const startSessionEp = findEndpoint(namedEndpoints, ["/start_session"]);
   if (startSessionEp) {
-    const payload = buildEndpointPayload(namedEndpoints[startSessionEp], {
-      seed: args.seed,
-      resolution: args.resolution,
-    });
+    const payload = buildEndpointPayload(
+      namedEndpoints[startSessionEp],
+      sharedOverrides,
+    );
     await runGradioStep(client, startSessionEp, payload, "Initialize session");
   } else {
     console.log("  (No /start_session endpoint exposed; proceeding directly.)");
@@ -440,9 +517,8 @@ async function main() {
   ]);
   if (preprocessEp) {
     const payload = buildEndpointPayload(namedEndpoints[preprocessEp], {
+      ...sharedOverrides,
       imageRef: rawFileRef,
-      seed: args.seed,
-      resolution: args.resolution,
     });
     const prepRes = await runGradioStep(
       client,
@@ -475,9 +551,8 @@ async function main() {
   let glbUrl = null;
   if (generateEp) {
     const genPayload = buildEndpointPayload(namedEndpoints[generateEp], {
+      ...sharedOverrides,
       imageRef: activeImageRef,
-      seed: args.seed,
-      resolution: args.resolution,
     });
     const genRes = await runGradioStep(
       client,
@@ -508,9 +583,8 @@ async function main() {
     }
 
     const extractPayload = buildEndpointPayload(namedEndpoints[extractEp], {
+      ...sharedOverrides,
       imageRef: activeImageRef,
-      seed: args.seed,
-      resolution: args.resolution,
     });
     const extractRes = await runGradioStep(
       client,
