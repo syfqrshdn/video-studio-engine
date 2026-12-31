@@ -242,6 +242,8 @@ export type Product3DStageProps = {
   readonly theme?: UniversalThemeId;
   /** Label shown only if neither a .glb model nor a .png cutout is present yet. */
   readonly slotLabel?: string;
+  /** Suppress missing-product placeholder card on beats that exclusively showcase <WireframeHuman />. */
+  readonly hideProductPlaceholder?: boolean;
   /** Optional backdrop color override (defaults to active theme). */
   readonly backgroundColor?: string;
   /** Optional accent color override (defaults to active theme). */
@@ -250,6 +252,8 @@ export type Product3DStageProps = {
   readonly secondaryAccentColor?: string;
   /** Deterministic frame-driven camera behavior. */
   readonly cameraMotion?: CameraMotionPreset;
+  /** Optional human-framing override for diagonal 3/4 safe-zone camera sweeps. */
+  readonly humanCameraMode?: "single" | "split-compare";
   /** Whether to render animated 3D callout rings & leader lines (defaults to active theme). */
   readonly showCalloutAccents?: boolean;
   /** Uniform target size in Three.js world units for auto-scaled .glb or .png. */
@@ -301,7 +305,8 @@ export const resolveProductModelPath = (
 const DeterministicCameraRig: React.FC<{
   readonly motion: CameraMotionPreset;
   readonly is25D: boolean;
-}> = ({ motion, is25D }) => {
+  readonly humanCameraMode?: "single" | "split-compare";
+}> = ({ motion, is25D, humanCameraMode }) => {
   const { camera } = useThree();
   const frame = useCurrentFrame();
   const { durationInFrames } = useVideoConfig();
@@ -317,8 +322,27 @@ const DeterministicCameraRig: React.FC<{
     let azimuth = 0;
     let radius = 5.8;
     let camY = 1.05;
+    let lookY = 0.08;
+    // Shift camera target slightly right along camera-right so world origin (0, y, 0)
+    // lands centered inside the TikTok safe zone ([60..907px], center = 483.5px).
+    let safeZoneRightShift = 0.08;
 
-    if (motion === "push-in" || motion === "macro-push") {
+    if (humanCameraMode === "split-compare") {
+      // Pulled-back diagonal 3/4 angle so both lifters stay 100% inside the green safe zone
+      // with zero left-edge clipping or right-rail overlap, and feet sit cleanly above pills.
+      azimuth = interpolate(t, [0, 1], [0.34, 0.44]);
+      radius = interpolate(t, [0, 1], [8.55, 8.15]);
+      camY = interpolate(t, [0, 1], [1.18, 1.02]);
+      lookY = -0.58;
+      safeZoneRightShift = 0.2;
+    } else if (humanCameraMode === "single") {
+      // Diagonal 3/4 angle showing squatting lumbar spine + pulsing amber lower-back ring.
+      azimuth = interpolate(t, [0, 1], [0.54, 0.8]);
+      radius = interpolate(t, [0, 1], [7.6, 7.1]);
+      camY = interpolate(t, [0, 1], [1.15, 0.92]);
+      lookY = -0.42;
+      safeZoneRightShift = 0.16;
+    } else if (motion === "push-in" || motion === "macro-push") {
       azimuth = interpolate(t, [0, 1], [-0.14, 0.14]);
       radius = interpolate(t, [0, 1], [6.35, 4.45]);
       camY = interpolate(t, [0, 1], [1.28, 0.68]);
@@ -328,9 +352,10 @@ const DeterministicCameraRig: React.FC<{
       radius = interpolate(t, [0, 1], [5.85, 5.15]);
       camY = interpolate(t, [0, 1], [0.92, 1.12]);
     } else if (motion === "split-compare") {
-      azimuth = interpolate(t, [0, 1], [-0.12, 0.12]);
-      radius = interpolate(t, [0, 1], [6.35, 5.8]);
+      azimuth = interpolate(t, [0, 1], [-0.1, 0.1]);
+      radius = interpolate(t, [0, 1], [6.9, 6.45]);
       camY = interpolate(t, [0, 1], [1.05, 0.92]);
+      safeZoneRightShift = 0.14;
     } else if (motion === "turntable") {
       azimuth = 0;
       radius = interpolate(t, [0, 1], [5.7, 5.2]);
@@ -343,13 +368,15 @@ const DeterministicCameraRig: React.FC<{
       camY = interpolate(t, [0, 1], [1.28, 0.84]);
     }
 
-    const camX = Math.sin(azimuth) * radius;
-    const camZ = Math.cos(azimuth) * radius;
+    const lookX = Math.cos(azimuth) * safeZoneRightShift;
+    const lookZ = -Math.sin(azimuth) * safeZoneRightShift;
+    const camX = lookX + Math.sin(azimuth) * radius;
+    const camZ = lookZ + Math.cos(azimuth) * radius;
 
     camera.position.set(camX, camY, camZ);
-    camera.lookAt(0, 0.08, 0);
+    camera.lookAt(lookX, lookY, lookZ);
     camera.updateProjectionMatrix();
-  }, [camera, motion, is25D, t]);
+  }, [camera, motion, is25D, humanCameraMode, t]);
 
   return null;
 };
@@ -743,10 +770,12 @@ export const Product3DStage: React.FC<Product3DStageProps> = ({
   forceCutoutFallback = false,
   theme = "cad-blueprint",
   slotLabel = "UPLOAD REAL .GLB OR .PNG CUTOUT",
+  hideProductPlaceholder = false,
   backgroundColor: bgOverride,
   accentColor: accentOverride,
   secondaryAccentColor: secondaryOverride,
   cameraMotion = "orbit",
+  humanCameraMode,
   showCalloutAccents: calloutsOverride,
   targetSize = 2.6,
   width: widthOverride,
@@ -763,25 +792,32 @@ export const Product3DStage: React.FC<Product3DStageProps> = ({
   const secondaryAccentColor = secondaryOverride ?? themePreset.secondaryAccentColor;
   const showCalloutAccents = calloutsOverride ?? themePreset.showLeaderLines;
 
-  const resolvedModelPath = forceCutoutFallback
-    ? null
-    : resolveProductModelPath(projectSlug, modelPath);
-  const hasCutout = !resolvedModelPath && hasPublicAsset(cutoutPath);
+  const resolvedModelPath =
+    hideProductPlaceholder || forceCutoutFallback
+      ? null
+      : resolveProductModelPath(projectSlug, modelPath);
+  const hasCutout =
+    !hideProductPlaceholder && !resolvedModelPath && hasPublicAsset(cutoutPath);
 
   const isSplitCompare =
-    cameraMotion === "split-compare" &&
+    !hideProductPlaceholder &&
     (hasPublicAsset(compareModelPath) || hasPublicAsset(compareCutoutPath));
   const resolvedCompareModel =
-    !forceCutoutFallback && compareModelPath && hasPublicAsset(compareModelPath)
+    !hideProductPlaceholder &&
+    !forceCutoutFallback &&
+    compareModelPath &&
+    hasPublicAsset(compareModelPath)
       ? compareModelPath
       : null;
   const hasCompareCutout =
-    !resolvedCompareModel && hasPublicAsset(compareCutoutPath);
+    !hideProductPlaceholder &&
+    !resolvedCompareModel &&
+    hasPublicAsset(compareCutoutPath);
 
   const is25D = !resolvedModelPath;
-  const primaryOffsetX = isSplitCompare ? -1.05 : 0;
-  const compareOffsetX = 1.05;
-  const effectiveSize = isSplitCompare ? targetSize * 0.64 : targetSize;
+  const primaryOffsetX = isSplitCompare ? -0.78 : 0;
+  const compareOffsetX = 0.78;
+  const effectiveSize = isSplitCompare ? targetSize * 0.58 : targetSize;
 
   return (
     <AbsoluteFill style={{ backgroundColor }}>
@@ -800,7 +836,11 @@ export const Product3DStage: React.FC<Product3DStageProps> = ({
         <color attach="background" args={[backgroundColor]} />
         <fog attach="fog" args={[backgroundColor, 9, 24]} />
 
-        <DeterministicCameraRig motion={cameraMotion} is25D={is25D} />
+        <DeterministicCameraRig
+          motion={cameraMotion}
+          is25D={is25D}
+          humanCameraMode={humanCameraMode}
+        />
 
         {/* Theme-calibrated 3-point + soft-box rim studio lighting (zero remote HDRI fetches) */}
         <ambientLight intensity={themePreset.ambientIntensity} />
@@ -855,6 +895,7 @@ export const Product3DStage: React.FC<Product3DStageProps> = ({
         <Suspense fallback={null}>
           {resolvedModelPath ? (
             <GlbProductModel
+              key={resolvedModelPath}
               src={toAssetUrl(resolvedModelPath)}
               targetSize={effectiveSize}
               motion={cameraMotion}
@@ -862,6 +903,7 @@ export const Product3DStage: React.FC<Product3DStageProps> = ({
             />
           ) : hasCutout && cutoutPath ? (
             <CutoutProductPlane
+              key={cutoutPath}
               src={toAssetUrl(cutoutPath)}
               targetSize={effectiveSize}
               motion={cameraMotion}
@@ -894,7 +936,7 @@ export const Product3DStage: React.FC<Product3DStageProps> = ({
       </ThreeCanvas>
 
       {/* Clean non-product slot badge when neither .glb nor .png is uploaded yet */}
-      {!resolvedModelPath && !hasCutout ? (
+      {!hideProductPlaceholder && !resolvedModelPath && !hasCutout ? (
         <AbsoluteFill
           style={{
             alignItems: "center",

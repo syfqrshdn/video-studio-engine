@@ -248,42 +248,105 @@ const UniversalBeatScene: React.FC<{
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
 
-  const primary = resolveOneToOneAsset(config.slug, beat.asset);
-  const secondary = resolveOneToOneAsset(config.slug, beat.compareAsset);
+  // Support multi-angle real cutout sequences (`beat.assets`) OR 50/50 dual sequence
+  const hasMultiAssets = Array.isArray(beat.assets) && beat.assets.length > 0;
+  const multiAngleIndex = hasMultiAssets
+    ? Math.min(
+        beat.assets!.length - 1,
+        Math.floor((frame / Math.max(1, durationInFrames)) * beat.assets!.length),
+      )
+    : 0;
+  const activeAngleLabel = hasMultiAssets
+    ? beat.assetLabels?.[multiAngleIndex]
+    : undefined;
 
-  const enterOpacity = interpolate(frame, [0, 8], [0, 1], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
-  const exitOpacity = interpolate(
-    frame,
-    [Math.max(8, durationInFrames - 8), Math.max(9, durationInFrames - 1)],
-    [1, 0],
-    {
-      extrapolateLeft: "clamp",
-      extrapolateRight: "clamp",
-    },
-  );
+  const isSequenceDual =
+    !hasMultiAssets &&
+    beat.dualLayout === "sequence" &&
+    Boolean(beat.asset) &&
+    Boolean(beat.compareAsset);
+  const inSecondHalf = isSequenceDual && frame >= Math.floor(durationInFrames / 2);
+
+  const primaryRaw = hasMultiAssets
+    ? beat.assets![multiAngleIndex]
+    : isSequenceDual
+      ? inSecondHalf
+        ? beat.compareAsset
+        : beat.asset
+      : beat.asset;
+  const secondaryRaw =
+    hasMultiAssets || isSequenceDual ? undefined : beat.compareAsset;
+
+  const primary = resolveOneToOneAsset(config.slug, primaryRaw);
+  const secondary = resolveOneToOneAsset(config.slug, secondaryRaw);
+
+  const enterOpacity =
+    beatIndex === 0
+      ? 1
+      : interpolate(frame, [0, 8], [0, 1], {
+          extrapolateLeft: "clamp",
+          extrapolateRight: "clamp",
+        });
+  const exitOpacity =
+    beatIndex === config.beats.length - 1
+      ? 1
+      : interpolate(
+          frame,
+          [Math.max(8, durationInFrames - 8), Math.max(9, durationInFrames - 1)],
+          [1, 0],
+          {
+            extrapolateLeft: "clamp",
+            extrapolateRight: "clamp",
+          },
+        );
   const sceneOpacity = Math.min(enterOpacity, exitOpacity);
 
-  const headlineSpring = spring({
-    frame,
-    fps,
-    config: { damping: 18, stiffness: 185 },
-  });
+  // Beat 1 hook MUST be 100% visible at Frame 0 (0.00s) with zero fade-in delay.
+  const headlineProgress =
+    beatIndex === 0
+      ? 1
+      : spring({
+          frame,
+          fps,
+          config: { damping: 18, stiffness: 185 },
+        });
 
-  // Determine whether reusable Mixamo WireframeHuman overlaps this beat window
-  const humanCfg = config.wireframeHuman;
+  // Resolve active wireframeHuman (per-beat override takes precedence over top-level config)
+  const beatHuman = beat.wireframeHuman;
+  const globalHuman = config.wireframeHuman;
+  const globalOverlaps =
+    Boolean(globalHuman) &&
+    (globalHuman!.endSec === undefined || beat.endSec > (globalHuman!.startSec ?? 0)) &&
+    (globalHuman!.startSec === undefined || beat.startSec < (globalHuman!.endSec ?? config.durationSeconds));
+
+  const activeHuman = beatHuman ?? (globalOverlaps ? globalHuman : undefined);
   const showHuman =
-    Boolean(humanCfg) &&
-    beat.endSec > humanCfg!.startSec &&
-    beat.startSec < humanCfg!.endSec &&
-    hasHumanAnimation(humanCfg!.fbxFile);
+    Boolean(activeHuman) && hasHumanAnimation(activeHuman!.fbxFile);
 
-  const humanZone = mapHighlightZone(humanCfg?.highlightZone);
-  const humanOffsetFrames = humanCfg
-    ? Math.max(0, beatStartFrame - Math.round(humanCfg.startSec * fps))
-    : 0;
+  const humanMode = activeHuman?.compareMode ?? "single";
+  const humanZone = mapHighlightZone(activeHuman?.highlightZone);
+  const humanHighlightColor =
+    activeHuman?.highlightColor ??
+    (humanZone === "lower-back" ? "#F59E0B" : accentColor);
+  const humanOffsetFrames =
+    activeHuman && activeHuman.startSec !== undefined
+      ? Math.max(0, beatStartFrame - Math.round(activeHuman.startSec * fps))
+      : 0;
+
+  // Determine left/right compare pills (from wireframeHuman split-compare or beat.compareLabels)
+  const splitLabels: readonly [string, string] | null =
+    showHuman && humanMode === "split-compare"
+      ? [
+          activeHuman?.leftLabel ?? beat.compareLabels?.[0] ?? "BELTLESS",
+          activeHuman?.rightLabel ?? beat.compareLabels?.[1] ?? "BELTED",
+        ]
+      : beat.compareLabels ?? null;
+
+  const isHumanOnlyBeat = showHuman && !beat.asset && !hasMultiAssets;
+  const isHumanSplitCompare = showHuman && humanMode === "split-compare";
+  const effectiveCamera = isHumanSplitCompare
+    ? "split-compare"
+    : beat.cameraPreset;
 
   return (
     <AbsoluteFill style={{ opacity: sceneOpacity }}>
@@ -296,16 +359,35 @@ const UniversalBeatScene: React.FC<{
         forceCutoutFallback={primary.forceCutoutFallback}
         compareModelPath={secondary.modelPath}
         compareCutoutPath={secondary.cutoutPath}
-        cameraMotion={beat.cameraPreset}
-        slotLabel={beat.asset.toUpperCase()}
+        cameraMotion={effectiveCamera}
+        humanCameraMode={showHuman ? humanMode : undefined}
+        hideProductPlaceholder={isHumanOnlyBeat}
+        showCalloutAccents={!showHuman && themePreset.showLeaderLines}
+        slotLabel={(primaryRaw ?? "REAL 1-TO-1 ASSET").toUpperCase()}
       >
-        {showHuman && humanCfg ? (
+        {showHuman && activeHuman ? (
           <WireframeHuman
-            animation={humanCfg.fbxFile}
+            animation={activeHuman.fbxFile}
+            compareMode={humanMode}
             frameOffset={humanOffsetFrames}
-            position={[0, -1.35, -0.55]}
+            leftPlaybackRate={activeHuman.leftPlaybackRate ?? 0.75}
+            rightPlaybackRate={activeHuman.rightPlaybackRate ?? 1.0}
+            splitSpacing={1.16}
+            targetHeight={isHumanSplitCompare ? 2.0 : 2.18}
+            position={[0, -1.35, isHumanOnlyBeat ? 0 : -0.55]}
             wireframeColor={accentColor}
-            highlights={humanZone ? [{ zone: humanZone, color: accentColor }] : []}
+            emissiveColor="#67E8F9"
+            highlights={
+              humanZone
+                ? [
+                    {
+                      zone: humanZone,
+                      color: humanHighlightColor,
+                      bracing360: humanZone === "core",
+                    },
+                  ]
+                : []
+            }
           />
         ) : null}
       </Product3DStage>
@@ -314,7 +396,7 @@ const UniversalBeatScene: React.FC<{
       <SafeFrame
         padding={16}
         style={{
-          paddingBottom: 74,
+          paddingBottom: 64,
           justifyContent: "space-between",
           pointerEvents: "none",
         }}
@@ -325,10 +407,10 @@ const UniversalBeatScene: React.FC<{
             backgroundColor: themePreset.ui.surface,
             border: `1.5px solid ${themePreset.ui.border}`,
             borderRadius: 20,
-            padding: "24px 28px",
-            backdropFilter: "blur(10px)",
-            opacity: interpolate(headlineSpring, [0, 1], [0, 1]),
-            translate: `0px ${interpolate(headlineSpring, [0, 1], [22, 0])}px`,
+            padding: "22px 26px",
+            backdropFilter: "blur(12px)",
+            opacity: headlineProgress,
+            translate: `0px ${interpolate(headlineProgress, [0, 1], [22, 0])}px`,
           }}
         >
           <div
@@ -379,91 +461,227 @@ const UniversalBeatScene: React.FC<{
           ) : null}
         </div>
 
-        {/* Bottom Safe-Zone Callouts & Optional Split-Compare Pills */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          {beat.cameraPreset === "split-compare" && beat.compareLabels ? (
-            <div style={{ display: "flex", gap: 12 }}>
-              {beat.compareLabels.map((lbl, idx) => (
+        {/* Bottom Safe-Zone Pills: anchored cleanly below the lifters' feet inside bottom safe zone */}
+        {isHumanSplitCompare && splitLabels ? (
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "1fr 1fr",
+              gap: 12,
+            }}
+          >
+            {splitLabels.map((lbl, idx) => {
+              const isLeft = idx === 0;
+              const borderColor = isLeft ? "#F59E0B" : "#22D3EE";
+              const labelColor = isLeft ? "#FCD34D" : "#67E8F9";
+              const calloutText = beat.callouts?.[idx];
+              const chipDelay = 4 + idx * 6;
+              const chipProgress = interpolate(
+                frame,
+                [chipDelay, chipDelay + 10],
+                [0, 1],
+                {
+                  extrapolateLeft: "clamp",
+                  extrapolateRight: "clamp",
+                  easing: Easing.bezier(0.22, 1, 0.36, 1),
+                },
+              );
+
+              return (
                 <div
                   key={`${lbl}-${idx}`}
                   style={{
-                    flex: 1,
-                    textAlign: "center",
-                    backgroundColor:
-                      idx === 1 ? accentColor : themePreset.ui.surface,
-                    color:
-                      idx === 1
-                        ? themePreset.ui.accentText
-                        : themePreset.ui.textPrimary,
-                    border: `1.5px solid ${themePreset.ui.border}`,
-                    borderRadius: 14,
-                    padding: "12px 16px",
-                    fontFamily: mono.fontFamily,
-                    fontSize: 21,
-                    fontWeight: 700,
-                    letterSpacing: "0.06em",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
                   }}
                 >
-                  {lbl}
-                </div>
-              ))}
-            </div>
-          ) : null}
-
-          {beat.callouts && beat.callouts.length > 0 ? (
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                gap: 10,
-              }}
-            >
-              {beat.callouts.map((text, idx) => {
-                const chipDelay = 14 + idx * 10;
-                const chipProgress = interpolate(
-                  frame,
-                  [chipDelay, chipDelay + 14],
-                  [0, 1],
-                  {
-                    extrapolateLeft: "clamp",
-                    extrapolateRight: "clamp",
-                    easing: Easing.bezier(0.22, 1, 0.36, 1),
-                  },
-                );
-                const isLastCta =
-                  beatIndex === config.beats.length - 1 &&
-                  idx === beat.callouts!.length - 1;
-
-                return (
+                  {/* Primary lifter label pill (dark frosted) */}
                   <div
-                    key={`${text}-${idx}`}
                     style={{
-                      backgroundColor: isLastCta
-                        ? accentColor
-                        : themePreset.ui.surface,
-                      color: isLastCta
-                        ? themePreset.ui.accentText
-                        : themePreset.ui.textPrimary,
-                      border: `1.5px solid ${
-                        isLastCta ? accentColor : themePreset.ui.border
-                      }`,
-                      borderRadius: 999,
-                      padding: "12px 22px",
-                      fontFamily: isLastCta ? sans.fontFamily : mono.fontFamily,
-                      fontSize: isLastCta ? 25 : 21,
-                      fontWeight: isLastCta ? 800 : 700,
-                      letterSpacing: isLastCta ? "-0.01em" : "0.04em",
-                      opacity: chipProgress,
-                      translate: `0px ${interpolate(chipProgress, [0, 1], [14, 0])}px`,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 10,
+                      backgroundColor: "rgba(7, 13, 24, 0.88)",
+                      backdropFilter: "blur(14px)",
+                      color: labelColor,
+                      border: `2px solid ${borderColor}`,
+                      borderRadius: 14,
+                      padding: "11px 14px",
+                      fontFamily: mono.fontFamily,
+                      fontSize: 22,
+                      fontWeight: 700,
+                      letterSpacing: "0.08em",
                     }}
                   >
-                    {text}
+                    <span
+                      style={{
+                        width: 10,
+                        height: 10,
+                        borderRadius: 999,
+                        backgroundColor: borderColor,
+                        boxShadow: `0 0 10px ${borderColor}`,
+                        flexShrink: 0,
+                      }}
+                    />
+                    <span>{lbl}</span>
                   </div>
-                );
-              })}
-            </div>
-          ) : null}
-        </div>
+
+                  {/* Paired biomechanical callout pill directly underneath (dark frosted) */}
+                  {calloutText ? (
+                    <div
+                      style={{
+                        textAlign: "center",
+                        backgroundColor: "rgba(7, 13, 24, 0.84)",
+                        backdropFilter: "blur(12px)",
+                        color: isLeft ? "#FDE68A" : "#E0F2FE",
+                        border: `1.5px solid ${
+                          isLeft
+                            ? "rgba(245, 158, 11, 0.62)"
+                            : "rgba(34, 211, 238, 0.65)"
+                        }`,
+                        borderRadius: 999,
+                        padding: "9px 14px",
+                        fontFamily: mono.fontFamily,
+                        fontSize: 19,
+                        fontWeight: 700,
+                        letterSpacing: "0.04em",
+                        opacity: chipProgress,
+                        translate: `0px ${interpolate(chipProgress, [0, 1], [10, 0])}px`,
+                      }}
+                    >
+                      {calloutText}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {activeAngleLabel ? (
+              <div style={{ display: "flex", alignItems: "center" }}>
+                <div
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 10,
+                    backgroundColor: "rgba(7, 13, 24, 0.88)",
+                    backdropFilter: "blur(12px)",
+                    color: accentColor,
+                    border: `1.5px solid ${accentColor}`,
+                    borderRadius: 999,
+                    padding: "9px 20px",
+                    fontFamily: mono.fontFamily,
+                    fontSize: 20,
+                    fontWeight: 700,
+                    letterSpacing: "0.08em",
+                    textTransform: "uppercase",
+                  }}
+                >
+                  <span
+                    style={{
+                      width: 8,
+                      height: 8,
+                      borderRadius: 999,
+                      backgroundColor: accentColor,
+                      boxShadow: `0 0 8px ${accentColor}`,
+                    }}
+                  />
+                  <span>{activeAngleLabel}</span>
+                </div>
+              </div>
+            ) : null}
+
+            {splitLabels ? (
+              <div style={{ display: "flex", gap: 12 }}>
+                {splitLabels.map((lbl, idx) => (
+                  <div
+                    key={`${lbl}-${idx}`}
+                    style={{
+                      flex: 1,
+                      textAlign: "center",
+                      backgroundColor:
+                        idx === 1 ? "rgba(7, 13, 24, 0.88)" : "rgba(7, 13, 24, 0.84)",
+                      backdropFilter: "blur(12px)",
+                      color: idx === 1 ? accentColor : themePreset.ui.textPrimary,
+                      border: `2px solid ${
+                        idx === 1 ? accentColor : themePreset.ui.border
+                      }`,
+                      borderRadius: 14,
+                      padding: "11px 16px",
+                      fontFamily: mono.fontFamily,
+                      fontSize: 21,
+                      fontWeight: 700,
+                      letterSpacing: "0.07em",
+                    }}
+                  >
+                    {lbl}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            {beat.callouts && beat.callouts.length > 0 ? (
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: 10,
+                }}
+              >
+                {beat.callouts.map((text, idx) => {
+                  const chipDelay = beatIndex === 0 ? 0 : 10 + idx * 8;
+                  const chipProgress =
+                    beatIndex === 0
+                      ? 1
+                      : interpolate(
+                          frame,
+                          [chipDelay, chipDelay + 12],
+                          [0, 1],
+                          {
+                            extrapolateLeft: "clamp",
+                            extrapolateRight: "clamp",
+                            easing: Easing.bezier(0.22, 1, 0.36, 1),
+                          },
+                        );
+                  const isLastCta =
+                    beatIndex === config.beats.length - 1 &&
+                    idx === beat.callouts!.length - 1;
+
+                  return (
+                    <div
+                      key={`${text}-${idx}`}
+                      style={{
+                        backgroundColor: isLastCta
+                          ? accentColor
+                          : "rgba(7, 13, 24, 0.84)",
+                        backdropFilter: "blur(12px)",
+                        color: isLastCta
+                          ? themePreset.ui.accentText
+                          : themePreset.ui.textPrimary,
+                        border: `1.5px solid ${
+                          isLastCta ? accentColor : themePreset.ui.border
+                        }`,
+                        borderRadius: 999,
+                        padding: "11px 22px",
+                        fontFamily: isLastCta ? sans.fontFamily : mono.fontFamily,
+                        fontSize: isLastCta ? 25 : 21,
+                        fontWeight: isLastCta ? 800 : 700,
+                        letterSpacing: isLastCta ? "-0.01em" : "0.04em",
+                        opacity: chipProgress,
+                        translate: `0px ${interpolate(chipProgress, [0, 1], [14, 0])}px`,
+                      }}
+                    >
+                      {text}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+        )}
       </SafeFrame>
     </AbsoluteFill>
   );

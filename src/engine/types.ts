@@ -237,6 +237,25 @@ export const UniversalHighlightZoneSchema = z.enum([
 ]);
 export type UniversalHighlightZone = z.infer<typeof UniversalHighlightZoneSchema>;
 
+export const WireframeCompareModeSchema = z.enum(["single", "split-compare"]);
+export type WireframeCompareMode = z.infer<typeof WireframeCompareModeSchema>;
+
+export const UniversalWireframeHumanSchema = z.object({
+  fbxFile: z.string().min(1),
+  compareMode: WireframeCompareModeSchema.optional(),
+  highlightZone: UniversalHighlightZoneSchema.optional(),
+  highlightColor: z.string().min(4).max(24).optional(),
+  leftLabel: z.string().min(1).max(24).optional(),
+  rightLabel: z.string().min(1).max(24).optional(),
+  leftPlaybackRate: z.number().positive().max(3).optional(),
+  rightPlaybackRate: z.number().positive().max(3).optional(),
+  startSec: z.number().min(0).optional(),
+  endSec: z.number().positive().optional(),
+});
+export type UniversalWireframeHumanConfig = z.infer<
+  typeof UniversalWireframeHumanSchema
+>;
+
 export const UniversalBeatSchema = z
   .object({
     startSec: z.number().min(0),
@@ -245,12 +264,20 @@ export const UniversalBeatSchema = z
     subtext: z.string().max(80).optional(),
     callouts: z.array(z.string().min(1).max(64)).max(4).optional(),
     cameraPreset: UniversalCameraPresetSchema,
-    /** Real 1-to-1 asset path under public/projects/<slug>/ (e.g. "models/belt.glb" or "product/belt.png") */
-    asset: z.string().min(1),
-    /** Optional second 1-to-1 asset for split-compare beats */
+    /** Real 1-to-1 asset path under public/projects/<slug>/ (optional on wireframeHuman-only beats) */
+    asset: z.string().min(1).optional(),
+    /** Optional ordered list of real 1-to-1 multi-angle cutouts to sequence within this beat */
+    assets: z.array(z.string().min(1)).min(1).max(6).optional(),
+    /** Optional per-angle labels matching `assets` (e.g. ["FRONT", "CRIMSON SUEDE", "BACK BRANDING"]) */
+    assetLabels: z.array(z.string().min(1).max(36)).max(6).optional(),
+    /** Optional second 1-to-1 asset for side-by-side or sequenced product beats */
     compareAsset: z.string().min(1).optional(),
-    /** Optional labels for split-compare beats (e.g. ["10MM FLEX", "13MM STIFF"]) */
+    /** Layout when both asset and compareAsset are set: side-by-side (default) or 50/50 sequence */
+    dualLayout: z.enum(["side-by-side", "sequence"]).optional(),
+    /** Optional labels for split-compare beats (e.g. ["BELTLESS", "BELTED"]) */
     compareLabels: z.tuple([z.string(), z.string()]).optional(),
+    /** Optional per-beat wireframe human (single or split-compare) */
+    wireframeHuman: UniversalWireframeHumanSchema.optional(),
   })
   .refine((b) => b.endSec > b.startSec, {
     message: "Beat endSec must be greater than startSec",
@@ -276,14 +303,7 @@ export const UniversalProjectSchema = z.object({
       durationSec: z.number().positive().max(10),
     })
     .optional(),
-  wireframeHuman: z
-    .object({
-      fbxFile: z.string().min(1),
-      highlightZone: UniversalHighlightZoneSchema.optional(),
-      startSec: z.number().min(0),
-      endSec: z.number().positive(),
-    })
-    .optional(),
+  wireframeHuman: UniversalWireframeHumanSchema.optional(),
   beats: z.array(UniversalBeatSchema).min(1),
 });
 
