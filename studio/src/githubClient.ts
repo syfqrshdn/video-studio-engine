@@ -95,21 +95,22 @@ function splitOwnerRepo(repo: string): { owner: string; name: string } {
 async function ghFetch<T>(
   conn: VaultConnection,
   apiPath: string,
-  init: RequestInit = {},
+  init: Omit<RequestInit, "headers"> & { headers?: Record<string, string> } = {},
 ): Promise<T> {
   if (!conn.pat.trim()) {
     throw new Error("Add your GitHub Fine-Grained PAT in Settings first.");
   }
   const url = `${GITHUB_API}${apiPath}`;
+  const headers: Record<string, string> = {
+    Accept: "application/vnd.github+json",
+    Authorization: `Bearer ${conn.pat.trim()}`,
+    "X-GitHub-Api-Version": "2022-11-28",
+    ...(init.body ? { "Content-Type": "application/json" } : {}),
+    ...(init.headers ?? {}),
+  };
   const res = await fetch(url, {
     ...init,
-    headers: {
-      Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${conn.pat.trim()}`,
-      "X-GitHub-Api-Version": "2022-11-28",
-      ...(init.body ? { "Content-Type": "application/json" } : {}),
-      ...(init.headers ?? {}),
-    },
+    headers,
   });
 
   if (!res.ok) {
