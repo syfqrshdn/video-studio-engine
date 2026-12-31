@@ -1,4 +1,6 @@
-import { Config, type OpenGlRenderer } from "@remotion/cli/config";
+import { Config } from "@remotion/cli/config";
+
+type OpenGlRenderer = Parameters<typeof Config.setChromiumOpenGlRenderer>[0];
 
 const VALID_GL_RENDERERS: readonly OpenGlRenderer[] = [
   "angle",
