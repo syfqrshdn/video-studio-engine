@@ -266,6 +266,10 @@ export const UniversalBeatSchema = z
     cameraPreset: UniversalCameraPresetSchema,
     /** Real 1-to-1 asset path under public/projects/<slug>/ (optional on wireframeHuman-only beats) */
     asset: z.string().min(1).optional(),
+    /** Optional ordered list of real 1-to-1 multi-angle cutouts to sequence within this beat */
+    assets: z.array(z.string().min(1)).min(1).max(6).optional(),
+    /** Optional per-angle labels matching `assets` (e.g. ["FRONT", "CRIMSON SUEDE", "BACK BRANDING"]) */
+    assetLabels: z.array(z.string().min(1).max(36)).max(6).optional(),
     /** Optional second 1-to-1 asset for side-by-side or sequenced product beats */
     compareAsset: z.string().min(1).optional(),
     /** Layout when both asset and compareAsset are set: side-by-side (default) or 50/50 sequence */

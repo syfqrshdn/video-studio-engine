@@ -248,17 +248,34 @@ const UniversalBeatScene: React.FC<{
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
 
-  // Support 50/50 sequenced hero showcase (e.g. Beat 4: lever buckle closeup -> free gear bag)
+  // Support multi-angle real cutout sequences (`beat.assets`) OR 50/50 dual sequence
+  const hasMultiAssets = Array.isArray(beat.assets) && beat.assets.length > 0;
+  const multiAngleIndex = hasMultiAssets
+    ? Math.min(
+        beat.assets!.length - 1,
+        Math.floor((frame / Math.max(1, durationInFrames)) * beat.assets!.length),
+      )
+    : 0;
+  const activeAngleLabel = hasMultiAssets
+    ? beat.assetLabels?.[multiAngleIndex]
+    : undefined;
+
   const isSequenceDual =
-    beat.dualLayout === "sequence" && Boolean(beat.asset) && Boolean(beat.compareAsset);
+    !hasMultiAssets &&
+    beat.dualLayout === "sequence" &&
+    Boolean(beat.asset) &&
+    Boolean(beat.compareAsset);
   const inSecondHalf = isSequenceDual && frame >= Math.floor(durationInFrames / 2);
 
-  const primaryRaw = isSequenceDual
-    ? inSecondHalf
-      ? beat.compareAsset
-      : beat.asset
-    : beat.asset;
-  const secondaryRaw = isSequenceDual ? undefined : beat.compareAsset;
+  const primaryRaw = hasMultiAssets
+    ? beat.assets![multiAngleIndex]
+    : isSequenceDual
+      ? inSecondHalf
+        ? beat.compareAsset
+        : beat.asset
+      : beat.asset;
+  const secondaryRaw =
+    hasMultiAssets || isSequenceDual ? undefined : beat.compareAsset;
 
   const primary = resolveOneToOneAsset(config.slug, primaryRaw);
   const secondary = resolveOneToOneAsset(config.slug, secondaryRaw);
@@ -325,7 +342,7 @@ const UniversalBeatScene: React.FC<{
         ]
       : beat.compareLabels ?? null;
 
-  const isHumanOnlyBeat = showHuman && !beat.asset;
+  const isHumanOnlyBeat = showHuman && !beat.asset && !hasMultiAssets;
   const isHumanSplitCompare = showHuman && humanMode === "split-compare";
   const effectiveCamera = isHumanSplitCompare
     ? "split-compare"
@@ -346,7 +363,7 @@ const UniversalBeatScene: React.FC<{
         humanCameraMode={showHuman ? humanMode : undefined}
         hideProductPlaceholder={isHumanOnlyBeat}
         showCalloutAccents={!showHuman && themePreset.showLeaderLines}
-        slotLabel={(beat.asset ?? "REAL 1-TO-1 ASSET").toUpperCase()}
+        slotLabel={(primaryRaw ?? "REAL 1-TO-1 ASSET").toUpperCase()}
       >
         {showHuman && activeHuman ? (
           <WireframeHuman
@@ -543,6 +560,40 @@ const UniversalBeatScene: React.FC<{
           </div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {activeAngleLabel ? (
+              <div style={{ display: "flex", alignItems: "center" }}>
+                <div
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 10,
+                    backgroundColor: "rgba(7, 13, 24, 0.88)",
+                    backdropFilter: "blur(12px)",
+                    color: accentColor,
+                    border: `1.5px solid ${accentColor}`,
+                    borderRadius: 999,
+                    padding: "9px 20px",
+                    fontFamily: mono.fontFamily,
+                    fontSize: 20,
+                    fontWeight: 700,
+                    letterSpacing: "0.08em",
+                    textTransform: "uppercase",
+                  }}
+                >
+                  <span
+                    style={{
+                      width: 8,
+                      height: 8,
+                      borderRadius: 999,
+                      backgroundColor: accentColor,
+                      boxShadow: `0 0 8px ${accentColor}`,
+                    }}
+                  />
+                  <span>{activeAngleLabel}</span>
+                </div>
+              </div>
+            ) : null}
+
             {splitLabels ? (
               <div style={{ display: "flex", gap: 12 }}>
                 {splitLabels.map((lbl, idx) => (

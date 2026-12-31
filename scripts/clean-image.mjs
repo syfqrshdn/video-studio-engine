@@ -2,14 +2,18 @@
 /**
  * Auto-Crop & Background Removal utility (`scripts/clean-image.mjs`).
  *
- * 1. Trims black iPhone screenshot borders & TikTok Shop UI bars using `sharp`.
- * 2. Extracts clean transparent PNG cutouts using `@imgly/background-removal-node`
+ * 1. Auto-orients iPhone EXIF rotation & strips iPhone screenshot letterbox bars with `sharp`.
+ * 2. Downscales huge camera photos (e.g. 24MP 5712x4284 JPEGs) to <= 1600px max side
+ *    before AI matting so ONNX background removal is crisp and memory-safe on CI runners.
+ * 3. Extracts clean transparent PNG cutouts using `@imgly/background-removal-node`
  *    (with automatic graceful trim-only fallback if native ONNX binaries fail).
- * 3. Saves cleaned cutouts to `public/projects/<slug>/product/clean/<base-name>.png`.
+ * 4. Saves tightly alpha-trimmed cutouts with 24px padding to
+ *    `public/projects/<slug>/product/clean/<base-name>.png`.
  *
  * Usage:
- *   node scripts/clean-image.mjs --slug atlas-lever-belt --image listing-05-belt-10mm.png
+ *   node scripts/clean-image.mjs --slug atlas-lever-belt --image belt-real-front.jpeg
  *   node scripts/clean-image.mjs --slug atlas-lever-belt --all
+ *   node scripts/clean-image.mjs --slug atlas-lever-belt --product-only --skip-existing
  */
 
 import fs from "node:fs";
@@ -17,6 +21,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const IMAGE_EXTENSIONS = new Set([".png", ".webp", ".jpg", ".jpeg"]);
+const MAX_MATTING_SIDE = 1600;
 
 /**
  * Detects whether an RGBA image already has transparent outer corners
@@ -24,6 +29,7 @@ const IMAGE_EXTENSIONS = new Set([".png", ".webp", ".jpg", ".jpeg"]);
  */
 async function hasTransparentCorners(sharpMod, inputPath) {
   const { data, info } = await sharpMod(inputPath)
+    .rotate()
     .ensureAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true });
@@ -49,25 +55,25 @@ async function hasTransparentCorners(sharpMod, inputPath) {
 }
 
 /**
- * Strips black letterbox bars and iOS top/bottom screenshot UI from tall
- * portrait mobile screenshots (e.g. 1206x2622 TikTok Shop listing grabs)
- * by locating the largest contiguous non-dark content band.
+ * Auto-rotates EXIF orientation, strips black letterbox bars on tall portrait
+ * mobile screenshots, and caps dimensions at MAX_MATTING_SIDE before AI matting.
  */
-async function cropIphoneScreenshotBars(sharpMod, inputPath) {
-  const meta = await sharpMod(inputPath).metadata();
+async function prepareForBackgroundRemoval(sharpMod, inputPath) {
+  const orientedBuf = await sharpMod(inputPath).rotate().png().toBuffer();
+  const meta = await sharpMod(orientedBuf).metadata();
   const width = meta.width ?? 0;
   const height = meta.height ?? 0;
 
   if (width < 100 || height < 100) {
-    return sharpMod(inputPath).png().toBuffer();
+    return orientedBuf;
   }
 
   // Only scan for mobile letterbox bars on tall portrait screenshots (aspect > 1.65)
   const isTallScreenshot = height / width > 1.65;
-  let working = sharpMod(inputPath);
+  let working = sharpMod(orientedBuf);
 
   if (isTallScreenshot) {
-    const { data, info } = await sharpMod(inputPath)
+    const { data, info } = await sharpMod(orientedBuf)
       .removeAlpha()
       .resize({ width: 160 })
       .raw()
@@ -77,7 +83,6 @@ async function cropIphoneScreenshotBars(sharpMod, inputPath) {
     const sH = info.height;
     const ch = info.channels;
 
-    // Classify each scaled row: "content" if average brightness > 28 (clears black iOS bars)
     const isContentRow = new Array(sH).fill(false);
     for (let y = 0; y < sH; y += 1) {
       let sum = 0;
@@ -88,7 +93,6 @@ async function cropIphoneScreenshotBars(sharpMod, inputPath) {
       isContentRow[y] = sum / sW > 28;
     }
 
-    // Find the largest contiguous bright/content vertical band (the product listing image)
     let bestStart = 0;
     let bestLen = 0;
     let curStart = -1;
@@ -119,7 +123,7 @@ async function cropIphoneScreenshotBars(sharpMod, inputPath) {
         console.log(
           `  ↳ Stripped iPhone screenshot bars: cropping y=${top}..${top + extractH} (${width}x${extractH})`,
         );
-        working = sharpMod(inputPath).extract({
+        working = sharpMod(orientedBuf).extract({
           left: 0,
           top,
           width,
@@ -129,13 +133,22 @@ async function cropIphoneScreenshotBars(sharpMod, inputPath) {
     }
   }
 
-  const croppedBuf = await working.png().toBuffer();
+  // Cap huge 24MP camera photos to <= 1600px max side so ONNX matting stays fast & crisp
+  const resizedBuf = await working
+    .resize({
+      width: MAX_MATTING_SIDE,
+      height: MAX_MATTING_SIDE,
+      fit: "inside",
+      withoutEnlargement: true,
+    })
+    .png()
+    .toBuffer();
 
   // Trim uniform outer borders (black/white padding) safely
   try {
-    return await sharpMod(croppedBuf).trim({ threshold: 22 }).png().toBuffer();
+    return await sharpMod(resizedBuf).trim({ threshold: 18 }).png().toBuffer();
   } catch {
-    return croppedBuf;
+    return resizedBuf;
   }
 }
 
@@ -148,6 +161,7 @@ export async function cleanProductImage({
   slug,
   outputPath,
   skipBgRemoval = false,
+  skipExisting = false,
 }) {
   if (!fs.existsSync(inputPath)) {
     throw new Error(`Input image not found: ${inputPath}`);
@@ -158,6 +172,11 @@ export async function cleanProductImage({
     outputPath ||
     path.join("public", "projects", slug, "product", "clean", `${baseName}.png`);
   fs.mkdirSync(path.dirname(resolvedOut), { recursive: true });
+
+  if (skipExisting && fs.existsSync(resolvedOut)) {
+    console.log(`→ Skipping existing clean cutout: ${resolvedOut}`);
+    return { outputPath: resolvedOut, mode: "skipped-existing" };
+  }
 
   let sharpMod;
   try {
@@ -179,6 +198,7 @@ export async function cleanProductImage({
     let outBuf;
     try {
       outBuf = await sharpMod(inputPath)
+        .rotate()
         .trim()
         .extend({
           top: 24,
@@ -190,23 +210,23 @@ export async function cleanProductImage({
         .png()
         .toBuffer();
     } catch {
-      outBuf = await sharpMod(inputPath).png().toBuffer();
+      outBuf = await sharpMod(inputPath).rotate().png().toBuffer();
     }
     fs.writeFileSync(resolvedOut, outBuf);
     console.log(`✓ Saved cleaned cutout: ${resolvedOut}`);
     return { outputPath: resolvedOut, mode: "alpha-trim" };
   }
 
-  // Step 1: Trim iPhone screenshot borders & UI bars with sharp
-  const trimmedBuf = await cropIphoneScreenshotBars(sharpMod, inputPath);
+  // Step 1: EXIF-orient, strip screenshot bars, and resize to <= 1600px
+  const preparedBuf = await prepareForBackgroundRemoval(sharpMod, inputPath);
 
   if (skipBgRemoval) {
-    fs.writeFileSync(resolvedOut, trimmedBuf);
+    fs.writeFileSync(resolvedOut, preparedBuf);
     console.log(`✓ Saved trim-only PNG (--skip-bg-removal): ${resolvedOut}`);
     return { outputPath: resolvedOut, mode: "trim-only" };
   }
 
-  // Step 2: Background removal via @imgly/background-removal-node with graceful trim-only fallback
+  // Step 2: AI Background removal via @imgly/background-removal-node with graceful fallback
   try {
     const bgRemoval = await import("@imgly/background-removal-node");
     const removeBackground = bgRemoval.removeBackground ?? bgRemoval.default;
@@ -215,7 +235,7 @@ export async function cleanProductImage({
     }
 
     console.log("  ↳ Running @imgly/background-removal-node cutout extraction...");
-    const inputBlob = new Blob([trimmedBuf], { type: "image/png" });
+    const inputBlob = new Blob([preparedBuf], { type: "image/png" });
     const resultBlob = await removeBackground(inputBlob, {
       output: { format: "image/png" },
     });
@@ -245,7 +265,7 @@ export async function cleanProductImage({
     console.warn(
       `⚠ Background removal unavailable (${err instanceof Error ? err.message : String(err)}); falling back to sharp trim-only PNG.`,
     );
-    fs.writeFileSync(resolvedOut, trimmedBuf);
+    fs.writeFileSync(resolvedOut, preparedBuf);
     console.log(`✓ Saved trim-only fallback PNG: ${resolvedOut}`);
     return { outputPath: resolvedOut, mode: "trim-only-fallback" };
   }
@@ -257,6 +277,8 @@ function parseCliArgs(argv) {
     image: "",
     output: "",
     all: false,
+    productOnly: false,
+    skipExisting: false,
     skipBgRemoval: false,
   };
 
@@ -266,10 +288,12 @@ function parseCliArgs(argv) {
     else if (token === "--image") args.image = (argv[++i] ?? "").trim();
     else if (token === "--output") args.output = (argv[++i] ?? "").trim();
     else if (token === "--all") args.all = true;
+    else if (token === "--product-only") args.productOnly = true;
+    else if (token === "--skip-existing") args.skipExisting = true;
     else if (token === "--skip-bg-removal") args.skipBgRemoval = true;
     else if (token === "--help" || token === "-h") {
       console.log(
-        "Usage: node scripts/clean-image.mjs --slug <slug> [--image <filename>] [--output <path>] [--all] [--skip-bg-removal]",
+        "Usage: node scripts/clean-image.mjs --slug <slug> [--image <filename>] [--output <path>] [--all] [--product-only] [--skip-existing] [--skip-bg-removal]",
       );
       process.exit(0);
     } else {
@@ -285,11 +309,13 @@ function parseCliArgs(argv) {
   return args;
 }
 
-function findSourceImages(slug, requestedImage, all) {
-  const searchDirs = [
-    path.join("public", "projects", slug, "product"),
-    path.join("public", "projects", slug, "raw"),
-  ];
+function findSourceImages(slug, requestedImage, all, productOnly) {
+  const searchDirs = productOnly
+    ? [path.join("public", "projects", slug, "product")]
+    : [
+        path.join("public", "projects", slug, "product"),
+        path.join("public", "projects", slug, "raw"),
+      ];
 
   if (requestedImage) {
     if (fs.existsSync(requestedImage)) return [requestedImage];
@@ -312,7 +338,7 @@ function findSourceImages(slug, requestedImage, all) {
     for (const f of files) {
       found.push(path.join(dir, f));
     }
-    if (found.length > 0 && !all) break;
+    if (found.length > 0 && !all && !productOnly) break;
   }
 
   if (found.length === 0) {
@@ -321,7 +347,7 @@ function findSourceImages(slug, requestedImage, all) {
     );
   }
 
-  return all ? found : [found[0]];
+  return all || productOnly ? found : [found[0]];
 }
 
 const isDirectCli =
@@ -330,7 +356,12 @@ const isDirectCli =
 
 if (isDirectCli) {
   const args = parseCliArgs(process.argv.slice(2));
-  const inputs = findSourceImages(args.slug, args.image, args.all);
+  const inputs = findSourceImages(
+    args.slug,
+    args.image,
+    args.all,
+    args.productOnly,
+  );
 
   (async () => {
     for (const inputPath of inputs) {
@@ -339,6 +370,7 @@ if (isDirectCli) {
         slug: args.slug,
         outputPath: inputs.length === 1 ? args.output : "",
         skipBgRemoval: args.skipBgRemoval,
+        skipExisting: args.skipExisting,
       });
     }
   })().catch((err) => {

@@ -46,12 +46,15 @@
         "GPA COMPLIANT"
       ],
       "cameraPreset": "hero-orbit",
-      "dualLayout": "side-by-side",
-      "asset": "product/clean/belt-10mm-red.png",
-      "compareAsset": "product/clean/belt-13mm-black.png",
-      "compareLabels": [
-        "10MM CRIMSON",
-        "13MM SLATE"
+      "assets": [
+        "product/clean/belt-real-front.png",
+        "product/clean/belt-real-red-suede.png",
+        "product/clean/belt-real-back-branding.png"
+      ],
+      "assetLabels": [
+        "FRONT · MATTE LEVER",
+        "CRIMSON INNER SUEDE",
+        "EMBOSSED BACK BRANDING"
       ]
     },
     {
@@ -60,9 +63,14 @@
       "headline": "1-SEC LEVER · FREE GEAR BAG",
       "subtext": "MEASURE AT BELLY BUTTON · YELLOW BASKET",
       "cameraPreset": "macro-push",
-      "dualLayout": "sequence",
-      "asset": "product/clean/lever-buckle-closeup.png",
-      "compareAsset": "product/clean/gear-bag.png"
+      "assets": [
+        "product/clean/belt-real-lever-closeup.png",
+        "product/clean/gear-bag.png"
+      ],
+      "assetLabels": [
+        "1-SEC MATTE BLACK LEVER",
+        "FREE ATLAS GEAR BAG"
+      ]
     }
   ]
 }
