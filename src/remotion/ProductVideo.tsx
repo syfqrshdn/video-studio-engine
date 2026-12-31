@@ -9,6 +9,7 @@ import {
 } from "remotion";
 import { CANVAS_HEIGHT, CANVAS_WIDTH } from "../presets/safeZones";
 import {
+  isStage3DSlide,
   resolveSlideCinemaFx,
   type ProjectConfig,
   type SlideConfig,
@@ -23,6 +24,7 @@ import { ComparisonSplitSlide } from "./layouts/ComparisonSplitSlide";
 import { HeroHookSlide } from "./layouts/HeroHookSlide";
 import { OutroSlide } from "./layouts/OutroSlide";
 import { SpecPillsSlide } from "./layouts/SpecPillsSlide";
+import { Stage3DSlide } from "./layouts/Stage3DSlide";
 
 export type ProductVideoProps = {
   readonly project: ProjectConfig;
@@ -31,6 +33,8 @@ export type ProductVideoProps = {
   readonly assetMap: Record<string, string>;
   /** Optional map of slide.id (or slide.image) -> resolved BiRefNet transparent cutout URL */
   readonly cutoutMap?: Record<string, string>;
+  /** Optional map of slide.id (or slide.image) -> resolved Depth Anything V2 grayscale depth map URL */
+  readonly depthMap?: Record<string, string>;
   /** Optional synchronized procedural SFX WAV URL (file server URL in CLI, Blob URL in Studio) */
   readonly audioSrc?: string;
   readonly showSafeZones?: boolean;
@@ -46,6 +50,7 @@ const SlideView: React.FC<{
   readonly theme: ResolvedTheme;
   readonly imageUrl?: string;
   readonly cutoutUrl?: string;
+  readonly depthMapUrl?: string;
   readonly slideDurationInFrames: number;
   readonly loopFadeOpacity?: number;
   readonly overlayOpacity?: number;
@@ -58,14 +63,34 @@ const SlideView: React.FC<{
   theme,
   imageUrl,
   cutoutUrl,
+  depthMapUrl,
   slideDurationInFrames,
   loopFadeOpacity = 1,
   overlayOpacity = 1,
 }) => {
-  const fx = resolveSlideCinemaFx(slide, project.motion_preset);
   const copy = slide.copy[variant];
   const isFirstSlide = slideIndex === 0;
   const isLastSlide = slideIndex === totalSlides - 1;
+
+  if (isStage3DSlide(slide)) {
+    return (
+      <AbsoluteFill style={{ opacity: loopFadeOpacity }}>
+        <Stage3DSlide
+          slide={slide}
+          copy={copy}
+          theme={theme}
+          motionPreset={project.motion_preset}
+          isFirstSlide={isFirstSlide}
+          slideDurationInFrames={slideDurationInFrames}
+          imageUrl={imageUrl}
+          cutoutUrl={cutoutUrl}
+          depthMapUrl={depthMapUrl}
+        />
+      </AbsoluteFill>
+    );
+  }
+
+  const fx = resolveSlideCinemaFx(slide, project.motion_preset);
 
   const layoutProps = {
     copy,
@@ -123,8 +148,9 @@ const SeamlessLoopBridge: React.FC<{
   readonly theme: ResolvedTheme;
   readonly assetMap: Record<string, string>;
   readonly cutoutMap: Record<string, string>;
+  readonly depthMap: Record<string, string>;
   readonly bridgeFrames: number;
-}> = ({ project, variant, theme, assetMap, cutoutMap, bridgeFrames }) => {
+}> = ({ project, variant, theme, assetMap, cutoutMap, depthMap, bridgeFrames }) => {
   const frame = useCurrentFrame();
   const firstSlide = project.slides[0];
   if (!firstSlide) return null;
@@ -148,6 +174,7 @@ const SeamlessLoopBridge: React.FC<{
 
   const imgUrl = assetMap[firstSlide.image];
   const cutUrl = cutoutMap[firstSlide.id] ?? cutoutMap[firstSlide.image];
+  const depthUrl = depthMap[firstSlide.id] ?? depthMap[firstSlide.image];
 
   return (
     <SlideView
@@ -159,6 +186,7 @@ const SeamlessLoopBridge: React.FC<{
       theme={theme}
       imageUrl={imgUrl}
       cutoutUrl={cutUrl}
+      depthMapUrl={depthUrl}
       slideDurationInFrames={bridgeFrames}
       loopFadeOpacity={opacity}
       overlayOpacity={overlayOpacity}
@@ -180,6 +208,7 @@ export const ProductVideo: React.FC<ProductVideoProps> = ({
   variant,
   assetMap,
   cutoutMap = {},
+  depthMap = {},
   audioSrc,
   showSafeZones = false,
   showGridZones = false,
@@ -231,6 +260,7 @@ export const ProductVideo: React.FC<ProductVideoProps> = ({
               theme={theme}
               imageUrl={assetMap[slide.image]}
               cutoutUrl={cutoutMap[slide.id] ?? cutoutMap[slide.image]}
+              depthMapUrl={depthMap[slide.id] ?? depthMap[slide.image]}
               slideDurationInFrames={dur}
             />
           </Sequence>
@@ -248,6 +278,7 @@ export const ProductVideo: React.FC<ProductVideoProps> = ({
               theme={theme}
               assetMap={assetMap}
               cutoutMap={cutoutMap}
+              depthMap={depthMap}
               bridgeFrames={bridgeFrames}
             />
           </Sequence>

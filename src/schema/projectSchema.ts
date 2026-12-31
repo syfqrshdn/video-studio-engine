@@ -45,8 +45,36 @@ export const SlideLayoutSchema = z.enum([
   "comparison_split",
   "spec_pills",
   "outro",
+  "stage_3d",
 ]);
 export type SlideLayout = z.infer<typeof SlideLayoutSchema>;
+
+export const Stage3DCameraPresetSchema = z.enum([
+  "tilt_reveal",
+  "orbit_gentle",
+  "dolly_in",
+]);
+export type Stage3DCameraPreset = z.infer<typeof Stage3DCameraPresetSchema>;
+
+export const Stage3DAvatarSchema = z.enum([
+  "none",
+  "wireframe_body",
+  "wireframe_hand",
+]);
+export type Stage3DAvatar = z.infer<typeof Stage3DAvatarSchema>;
+
+export const Stage3DAvatarPositionSchema = z.enum([
+  "behind",
+  "holding",
+  "left",
+  "right",
+]);
+export type Stage3DAvatarPosition = z.infer<typeof Stage3DAvatarPositionSchema>;
+
+export const DEFAULT_STAGE_3D_CAMERA_PRESET: Stage3DCameraPreset = "tilt_reveal";
+export const DEFAULT_STAGE_3D_DEPTH_STRENGTH = 0.35;
+export const DEFAULT_STAGE_3D_AVATAR: Stage3DAvatar = "none";
+export const DEFAULT_STAGE_3D_AVATAR_POSITION: Stage3DAvatarPosition = "behind";
 
 export const GridZoneSchema = z.enum([
   "top-left",
@@ -148,7 +176,9 @@ export type ComparisonCopy = z.infer<typeof ComparisonCopySchema>;
 export const VariantCopySchema = z
   .object({
     headline: z.string().max(80).optional(),
+    h1: z.string().max(80).optional(),
     subheadline: z.string().max(110).optional(),
+    sub: z.string().max(110).optional(),
     depth_text: z.string().max(32).optional(),
     badge: z.string().max(40).optional(),
     cta_label: z.string().max(64).optional(),
@@ -170,9 +200,10 @@ export const SlideCopyMapSchema = z
   .strict();
 export type SlideCopyMap = z.infer<typeof SlideCopyMapSchema>;
 
-export const SlideSchema = z
+const BaseSlideSchema = z
   .object({
     id: z.string().min(1).max(64),
+    type: z.literal("stage_3d").optional(),
     image: z.string().min(1),
     duration_sec: z.number().min(0.5).max(15).default(3.0),
     layout: SlideLayoutSchema,
@@ -186,10 +217,64 @@ export const SlideSchema = z
     }),
     cinema_fx: CinemaFxSchema.optional(),
     sfx: SlideSfxSchema.default({}),
+    // Optional 2.5D/3D staging fields (used when type/layout === "stage_3d")
+    camera_preset: Stage3DCameraPresetSchema.optional(),
+    depth_strength: z.number().min(0).max(0.8).optional(),
+    avatar: Stage3DAvatarSchema.optional(),
+    avatar_position: Stage3DAvatarPositionSchema.optional(),
+    // Concise optional slide-level copy fallbacks for stage_3d slides
+    badge: z.string().max(40).optional(),
+    h1: z.string().max(80).optional(),
+    sub: z.string().max(110).optional(),
     copy: SlideCopyMapSchema,
   })
   .strict();
+
+function normalizeStage3DSlideInput(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return raw;
+  }
+  const obj = raw as Record<string, unknown>;
+  const isStage3D = obj.type === "stage_3d" || obj.layout === "stage_3d";
+  if (!isStage3D) {
+    return raw;
+  }
+
+  const normalized: Record<string, unknown> = {
+    ...obj,
+    type: "stage_3d",
+    layout: obj.layout ?? "stage_3d",
+    camera_preset: obj.camera_preset ?? DEFAULT_STAGE_3D_CAMERA_PRESET,
+    depth_strength: obj.depth_strength ?? DEFAULT_STAGE_3D_DEPTH_STRENGTH,
+    avatar: obj.avatar ?? DEFAULT_STAGE_3D_AVATAR,
+    avatar_position: obj.avatar_position ?? DEFAULT_STAGE_3D_AVATAR_POSITION,
+  };
+
+  if (obj.copy === undefined) {
+    const sharedCopy: Record<string, unknown> = {};
+    if (typeof obj.badge === "string") sharedCopy.badge = obj.badge;
+    if (typeof obj.h1 === "string") sharedCopy.headline = obj.h1;
+    if (typeof obj.sub === "string") sharedCopy.subheadline = obj.sub;
+    normalized.copy = {
+      en_soft: { ...sharedCopy },
+      en_hard: { ...sharedCopy },
+      bm_soft: { ...sharedCopy },
+      bm_hard: { ...sharedCopy },
+    };
+  }
+
+  return normalized;
+}
+
+export const SlideSchema = z.preprocess(normalizeStage3DSlideInput, BaseSlideSchema);
 export type SlideConfig = z.infer<typeof SlideSchema>;
+
+export type ResolvedStage3DConfig = {
+  readonly camera_preset: Stage3DCameraPreset;
+  readonly depth_strength: number;
+  readonly avatar: Stage3DAvatar;
+  readonly avatar_position: Stage3DAvatarPosition;
+};
 
 export const ResolutionSchema = z
   .object({
@@ -339,10 +424,40 @@ export function computeTotalDurationInFrames(
 }
 
 /**
+ * Returns whether a slide is a 2.5D/3D `stage_3d` slide.
+ */
+export function isStage3DSlide(
+  slide: Pick<SlideConfig, "layout" | "type">,
+): boolean {
+  return slide.type === "stage_3d" || slide.layout === "stage_3d";
+}
+
+/**
  * Returns whether any slide requires BiRefNet foreground cutout generation.
  */
 export function projectNeedsCutouts(project: ProjectConfig): boolean {
   return project.slides.some((s) => s.depth_layer || s.auto_studio);
+}
+
+/**
+ * Returns whether any slide requires Depth Anything V2 depth map generation (`stage_3d`).
+ */
+export function projectNeedsDepthMaps(project: ProjectConfig): boolean {
+  return project.slides.some((s) => isStage3DSlide(s));
+}
+
+/**
+ * Resolves effective `stage_3d` settings with safe defaults and clamped depth_strength (0.0..0.8).
+ */
+export function resolveStage3DConfig(slide: SlideConfig): ResolvedStage3DConfig {
+  const rawDepth = slide.depth_strength ?? DEFAULT_STAGE_3D_DEPTH_STRENGTH;
+  const clampedDepth = Math.max(0, Math.min(0.8, rawDepth));
+  return {
+    camera_preset: slide.camera_preset ?? DEFAULT_STAGE_3D_CAMERA_PRESET,
+    depth_strength: clampedDepth,
+    avatar: slide.avatar ?? DEFAULT_STAGE_3D_AVATAR,
+    avatar_position: slide.avatar_position ?? DEFAULT_STAGE_3D_AVATAR_POSITION,
+  };
 }
 
 /**

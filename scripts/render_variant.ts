@@ -28,12 +28,17 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundle } from "@remotion/bundler";
-import { renderMedia, selectComposition } from "@remotion/renderer";
+import {
+  renderMedia,
+  selectComposition,
+  type OpenGlRenderer,
+} from "@remotion/renderer";
 import { compileTimelineWav } from "../src/audio/sfxSynthesizer";
 import type { ProductVideoProps } from "../src/remotion/ProductVideo";
 import {
   VARIANT_KEYS,
   computeTotalDurationInFrames,
+  isStage3DSlide,
   resolveRenderSpecs,
   validateProjectJson,
   type RenderMode,
@@ -45,6 +50,8 @@ export type RenderVariantOptions = {
   readonly variant: VariantKey;
   readonly mode?: RenderMode;
   readonly cutoutDir?: string;
+  readonly depthDir?: string;
+  readonly gl?: OpenGlRenderer;
   readonly outPath: string;
   readonly serveUrlOverride?: string;
 };
@@ -213,16 +220,28 @@ export async function renderVariant(
     `→ Procedural audio compiled: ${events.length} SFX cue(s), silent=${isSilent} (${(wavBytes.byteLength / 1024).toFixed(1)} KB)`,
   );
 
-  // 2. Register keyframes & cutouts on ephemeral loopback HTTP server
+  // 2. Register keyframes, cutouts & depth maps on ephemeral loopback HTTP server
   const routes = new Map<string, string>();
   const assetKeyToRoute = new Map<string, string>();
   const cutoutKeyToRoute = new Map<string, string>();
+  const depthKeyToRoute = new Map<string, string>();
 
   let manifest: Record<string, string> = {};
   if (opts.cutoutDir) {
     const manifestFile = path.join(path.resolve(opts.cutoutDir), "manifest.json");
     if (fs.existsSync(manifestFile)) {
       manifest = JSON.parse(fs.readFileSync(manifestFile, "utf-8")) as Record<
+        string,
+        string
+      >;
+    }
+  }
+
+  let depthManifest: Record<string, string> = {};
+  if (opts.depthDir) {
+    const depthManifestFile = path.join(path.resolve(opts.depthDir), "manifest.json");
+    if (fs.existsSync(depthManifestFile)) {
+      depthManifest = JSON.parse(fs.readFileSync(depthManifestFile, "utf-8")) as Record<
         string,
         string
       >;
@@ -239,13 +258,23 @@ export async function renderVariant(
     routes.set(routePath, absImage);
     assetKeyToRoute.set(slide.image, routePath);
 
-    if (opts.cutoutDir && (slide.depth_layer || slide.auto_studio)) {
+    if (opts.cutoutDir && (slide.depth_layer || slide.auto_studio || isStage3DSlide(slide))) {
       const cutoutName = manifest[slide.id] ?? `${slide.id}.png`;
       const absCutout = path.join(path.resolve(opts.cutoutDir), cutoutName);
       if (fs.existsSync(absCutout)) {
         const cutRoute = `/cutout/${i}.png`;
         routes.set(cutRoute, absCutout);
         cutoutKeyToRoute.set(slide.id, cutRoute);
+      }
+    }
+
+    if (opts.depthDir && isStage3DSlide(slide)) {
+      const depthName = depthManifest[slide.id] ?? `${slide.id}.png`;
+      const absDepth = path.join(path.resolve(opts.depthDir), depthName);
+      if (fs.existsSync(absDepth)) {
+        const depthRoute = `/depth/${i}.png`;
+        routes.set(depthRoute, absDepth);
+        depthKeyToRoute.set(slide.id, depthRoute);
       }
     }
   }
@@ -261,12 +290,17 @@ export async function renderVariant(
     for (const [key, r] of cutoutKeyToRoute.entries()) {
       cutoutMap[key] = `${server.baseUrl}${r}`;
     }
+    const depthMap: Record<string, string> = {};
+    for (const [key, r] of depthKeyToRoute.entries()) {
+      depthMap[key] = `${server.baseUrl}${r}`;
+    }
 
     const inputProps: ProductVideoProps = {
       project: resolvedProject,
       variant: opts.variant,
       assetMap,
       cutoutMap,
+      depthMap,
       // Audio is mastered & muxed cleanly via FFmpeg (-14 LUFS + silent-track guard)
       audioSrc: undefined,
       showSafeZones: false,
@@ -285,33 +319,59 @@ export async function renderVariant(
       }));
 
     const serializedInputProps: Record<string, unknown> = { ...inputProps };
-
-    const composition = await selectComposition({
-      serveUrl,
-      id: "ProductVideo",
-      inputProps: serializedInputProps,
-    });
+    const preferredGl: OpenGlRenderer =
+      opts.gl ??
+      ((process.env.REMOTION_GL?.trim() || "angle") as OpenGlRenderer);
+    const glCandidates: OpenGlRenderer[] =
+      preferredGl === "swangle" ? ["swangle"] : [preferredGl, "swangle"];
 
     console.log(
-      `→ Rendering ${resolvedProject.product_slug} [${opts.variant}] (${specs.mode}: ${specs.width}x${specs.height} @ ${specs.fps}fps, ${durationInFrames} frames)...`,
+      `→ Rendering ${resolvedProject.product_slug} [${opts.variant}] (${specs.mode}: ${specs.width}x${specs.height} @ ${specs.fps}fps, ${durationInFrames} frames, gl=${glCandidates.join(" -> ")})...`,
     );
 
-    await renderMedia({
-      composition: {
-        ...composition,
-        width: specs.width,
-        height: specs.height,
-        fps: specs.fps,
-        durationInFrames,
-      },
-      serveUrl,
-      codec: "h264",
-      pixelFormat: "yuv420p",
-      crf: specs.mode === "final" ? 15 : 23,
-      muted: true,
-      outputLocation: rawVideoPath,
-      inputProps: serializedInputProps,
-    });
+    let renderErr: unknown = null;
+    for (let attempt = 0; attempt < glCandidates.length; attempt += 1) {
+      const glRenderer = glCandidates[attempt];
+      try {
+        const composition = await selectComposition({
+          serveUrl,
+          id: "ProductVideo",
+          inputProps: serializedInputProps,
+          chromiumOptions: { gl: glRenderer },
+        });
+
+        await renderMedia({
+          composition: {
+            ...composition,
+            width: specs.width,
+            height: specs.height,
+            fps: specs.fps,
+            durationInFrames,
+          },
+          serveUrl,
+          codec: "h264",
+          pixelFormat: "yuv420p",
+          crf: specs.mode === "final" ? 15 : 23,
+          muted: true,
+          outputLocation: rawVideoPath,
+          inputProps: serializedInputProps,
+          chromiumOptions: { gl: glRenderer },
+        });
+        renderErr = null;
+        break;
+      } catch (err) {
+        renderErr = err;
+        const hasFallback = attempt + 1 < glCandidates.length;
+        if (hasFallback) {
+          console.warn(
+            `⚠ WebGL renderer '${glRenderer}' failed (${err instanceof Error ? err.message : String(err)}). Falling back to '${glCandidates[attempt + 1]}' (SwiftShader)...`,
+          );
+        }
+      }
+    }
+    if (renderErr) {
+      throw renderErr;
+    }
 
     // 3. FFmpeg final encoding + -14 LUFS audio mastering (with silent-track guard)
     const videoEncodeArgs =
@@ -403,11 +463,22 @@ export async function renderVariant(
   }
 }
 
+const ALLOWED_GL_RENDERERS: readonly OpenGlRenderer[] = [
+  "angle",
+  "angle-egl",
+  "egl",
+  "swangle",
+  "swiftshader",
+  "vulkan",
+];
+
 function parseCliArgs(argv: string[]): RenderVariantOptions {
   let projectPath = "";
   let variant = "en_soft" as VariantKey;
   let mode: RenderMode | undefined;
   let cutoutDir: string | undefined;
+  let depthDir: string | undefined;
+  let gl: OpenGlRenderer | undefined;
   let outPath = "";
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -416,10 +487,13 @@ function parseCliArgs(argv: string[]): RenderVariantOptions {
     else if (tok === "--variant") variant = (argv[++i] ?? "") as VariantKey;
     else if (tok === "--mode") mode = (argv[++i] ?? "") as RenderMode;
     else if (tok === "--cutout-dir") cutoutDir = argv[++i] ?? "";
+    else if (tok === "--depth-dir") depthDir = argv[++i] ?? "";
+    else if (tok === "--gl") gl = (argv[++i] ?? "") as OpenGlRenderer;
+    else if (tok.startsWith("--gl=")) gl = tok.slice("--gl=".length) as OpenGlRenderer;
     else if (tok === "--out") outPath = argv[++i] ?? "";
     else if (tok === "--help" || tok === "-h") {
       console.log(
-        "Usage: npx tsx scripts/render_variant.ts --project <project.json> --variant <en_soft|en_hard|bm_soft|bm_hard> [--mode draft|final] [--cutout-dir <dir>] --out <output.mp4>",
+        "Usage: npx tsx scripts/render_variant.ts --project <project.json> --variant <en_soft|en_hard|bm_soft|bm_hard> [--mode draft|final] [--cutout-dir <dir>] [--depth-dir <dir>] [--gl angle|swangle] --out <output.mp4>",
       );
       process.exit(0);
     } else {
@@ -435,8 +509,13 @@ function parseCliArgs(argv: string[]): RenderVariantOptions {
   if (mode !== undefined && mode !== "draft" && mode !== "final") {
     throw new Error(`Invalid --mode '${mode}'. Must be 'draft' or 'final'.`);
   }
+  if (gl !== undefined && !ALLOWED_GL_RENDERERS.includes(gl)) {
+    throw new Error(
+      `Invalid --gl '${gl}'. Must be one of: ${ALLOWED_GL_RENDERERS.join(", ")}`,
+    );
+  }
 
-  return { projectPath, variant, mode, cutoutDir, outPath };
+  return { projectPath, variant, mode, cutoutDir, depthDir, gl, outPath };
 }
 
 const isDirectRun =

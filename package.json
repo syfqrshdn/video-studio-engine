@@ -18,19 +18,23 @@
     "audit": "npm run typecheck && npm test && npm run build:studio && npm run smoke:render"
   },
   "dependencies": {
+    "@react-three/fiber": "^8.17.10",
     "@remotion/bundler": "4.0.552",
     "@remotion/cli": "4.0.552",
     "@remotion/player": "4.0.552",
     "@remotion/renderer": "4.0.552",
+    "@remotion/three": "4.0.552",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "remotion": "4.0.552",
+    "three": "^0.170.0",
     "zod": "^3.24.2"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
+    "@types/three": "^0.170.0",
     "@vitejs/plugin-react": "^4.5.2",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",
