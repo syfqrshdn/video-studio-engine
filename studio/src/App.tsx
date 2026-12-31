@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { Player } from "@remotion/player";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Player, type PlayerRef } from "@remotion/player";
 import {
   compileTimelineWav,
   createWavBlobUrl,
@@ -36,13 +36,23 @@ import {
   loadVaultConnection,
   loadVaultProduct,
   saveVaultConnection,
-  type PendingBinaryUpload,
+  type AtomicPushProgress,
+  type PendingKeyframeUpload,
   type ReleaseSummary,
   type VaultConnection,
   type WorkflowRunSummary,
 } from "./githubClient";
+import {
+  collectRevokableObjectUrls,
+  probeImageDimensionsFromObjectUrl,
+} from "./imagePipeline";
 
 type InspectorTab = "project" | "slides" | "push" | "releases";
+
+const EMPTY_CUTOUT_MAP: Record<string, string> = {};
+const MOBILE_MEDIA_QUERY = "(max-width: 959px)";
+const MOBILE_PREVIEW_WIDTH = 540;
+const MOBILE_PREVIEW_HEIGHT = 960;
 
 const VARIANT_LABELS: Record<VariantKey, string> = {
   en_soft: "EN Soft",
@@ -88,25 +98,6 @@ const CLOSING_OPTIONS: readonly ClosingStyle[] = [
   "yellow_basket_cue",
 ];
 
-function fileToBase64AndDataUrl(
-  file: File,
-): Promise<{ readonly dataUrl: string; readonly base64: string; readonly width: number; readonly height: number }> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Failed to read selected image."));
-    reader.onload = () => {
-      const dataUrl = String(reader.result ?? "");
-      const comma = dataUrl.indexOf(",");
-      const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : "";
-      const img = new Image();
-      img.onload = () => resolve({ dataUrl, base64, width: img.naturalWidth, height: img.naturalHeight });
-      img.onerror = () => resolve({ dataUrl, base64, width: 0, height: 0 });
-      img.src = dataUrl;
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
 export const App: React.FC = () => {
   const initialDemo = useMemo(() => createOfflineDemoBundle(), []);
   const [conn, setConn] = useState<VaultConnection>(() => loadVaultConnection());
@@ -114,7 +105,7 @@ export const App: React.FC = () => {
 
   const [project, setProject] = useState<ProjectConfig>(initialDemo.project);
   const [assetMap, setAssetMap] = useState<Record<string, string>>(initialDemo.assetMap);
-  const [pendingUploads, setPendingUploads] = useState<Record<string, PendingBinaryUpload>>({});
+  const [pendingUploads, setPendingUploads] = useState<Record<string, PendingKeyframeUpload>>({});
 
   const [vaultProducts, setVaultProducts] = useState<string[]>([]);
   const [newSlug, setNewSlug] = useState("");
@@ -130,16 +121,111 @@ export const App: React.FC = () => {
   const [aspectWarning, setAspectWarning] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<{ kind: "ok" | "err" | "warn"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [isUploadingKeyframe, setIsUploadingKeyframe] = useState(false);
+  const [isPushing, setIsPushing] = useState(false);
+  const [pushProgress, setPushProgress] = useState<AtomicPushProgress | null>(null);
+  const [loadProgressText, setLoadProgressText] = useState<string | null>(null);
   const [commitMessage, setCommitMessage] = useState("");
 
   const [latestRun, setLatestRun] = useState<WorkflowRunSummary | null>(null);
   const [releases, setReleases] = useState<ReleaseSummary[]>([]);
+
+  const [isMobileLayout, setIsMobileLayout] = useState<boolean>(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return false;
+    }
+    return window.matchMedia(MOBILE_MEDIA_QUERY).matches;
+  });
+  const [isPlayerInView, setIsPlayerInView] = useState(true);
+
+  const playerRef = useRef<PlayerRef>(null);
+  const playerFrameRef = useRef<HTMLDivElement>(null);
+  const lastPlayerFrameRef = useRef<number>(0);
+  const liveObjectUrlsRef = useRef<Set<string>>(new Set());
 
   const specs = useMemo(() => resolveRenderSpecs(project), [project]);
   const totalFrames = useMemo(
     () => computeTotalDurationInFrames(project.slides, specs.fps),
     [project.slides, specs.fps],
   );
+  const slideStartFrames = useMemo(() => {
+    let cursor = 0;
+    return project.slides.map((slide) => {
+      const start = cursor;
+      cursor += Math.max(1, Math.round(slide.duration_sec * specs.fps));
+      return start;
+    });
+  }, [project.slides, specs.fps]);
+
+  const pausePlayerAndRememberFrame = useCallback(() => {
+    const player = playerRef.current;
+    if (!player) return;
+    try {
+      const frame = player.getCurrentFrame();
+      if (Number.isFinite(frame) && frame >= 0) {
+        lastPlayerFrameRef.current = frame;
+      }
+      player.pause();
+    } catch {
+      // Ignore if Player is already tearing down
+    }
+  }, []);
+
+  // Track mobile breakpoint so we can cap preview backing surfaces & suspend off-screen bitmaps
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const mq = window.matchMedia(MOBILE_MEDIA_QUERY);
+    const onChange = (ev: MediaQueryListEvent) => setIsMobileLayout(ev.matches);
+    setIsMobileLayout(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  // Observe whether the preview frame is on-screen so mobile never keeps off-screen bitmaps mounted
+  useEffect(() => {
+    const node = playerFrameRef.current;
+    if (!node || typeof IntersectionObserver === "undefined") {
+      setIsPlayerInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        if (!entry.isIntersecting) {
+          pausePlayerAndRememberFrame();
+        }
+        setIsPlayerInView(entry.isIntersecting);
+      },
+      { rootMargin: "120px 0px", threshold: 0.01 },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [pausePlayerAndRememberFrame]);
+
+  // Revoke any replaced or removed `blob:` object URLs right after React commits the new assetMap
+  useEffect(() => {
+    const { toRevoke, nextTracked } = collectRevokableObjectUrls(
+      liveObjectUrlsRef.current,
+      assetMap,
+    );
+    for (const url of toRevoke) {
+      URL.revokeObjectURL(url);
+    }
+    liveObjectUrlsRef.current = nextTracked;
+  }, [assetMap]);
+
+  // Revoke all remaining `blob:` object URLs on unmount
+  useEffect(() => {
+    return () => {
+      for (const url of liveObjectUrlsRef.current) {
+        URL.revokeObjectURL(url);
+      }
+      liveObjectUrlsRef.current.clear();
+    };
+  }, []);
 
   // Live synchronized procedural SFX WAV Blob URL for exact Studio == MP4 parity
   const [audioUrl, setAudioUrl] = useState<string | undefined>(undefined);
@@ -200,14 +286,19 @@ export const App: React.FC = () => {
   };
 
   const handleLoadProduct = async (slug: string) => {
+    pausePlayerAndRememberFrame();
     try {
       setBusy(true);
+      setLoadProgressText("Loading project.json...");
       setStatusBanner(null);
-      const loaded = await loadVaultProduct(conn, slug);
+      const loaded = await loadVaultProduct(conn, slug, {
+        onProgress: (p) => setLoadProgressText(p.label),
+      });
       setProject(loaded.project);
       setAssetMap(loaded.assetMap);
       setPendingUploads({});
       setActiveSlideIdx(0);
+      lastPlayerFrameRef.current = 0;
       setDrawerOpen(false);
       setStatusBanner({ kind: "ok", text: `Loaded products/${slug}/project.json from ${conn.repo}.` });
     } catch (err) {
@@ -216,11 +307,13 @@ export const App: React.FC = () => {
         text: err instanceof Error ? err.message : String(err),
       });
     } finally {
+      setLoadProgressText(null);
       setBusy(false);
     }
   };
 
   const handleCreateNewProduct = () => {
+    pausePlayerAndRememberFrame();
     const cleanSlug = newSlug
       .trim()
       .toLowerCase()
@@ -235,6 +328,7 @@ export const App: React.FC = () => {
     setAssetMap(initialDemo.assetMap);
     setPendingUploads({});
     setActiveSlideIdx(0);
+    lastPlayerFrameRef.current = 0;
     setNewSlug("");
     setNewName("");
     setDrawerOpen(false);
@@ -244,30 +338,79 @@ export const App: React.FC = () => {
   const handleUploadKeyframe = async (ev: React.ChangeEvent<HTMLInputElement>) => {
     const file = ev.target.files?.[0];
     if (!file || !activeSlide) return;
+
+    // Pause and temporarily suspend the Player while reading metadata so mobile Safari
+    // never holds multiple high-res bitmaps in RAM simultaneously.
+    pausePlayerAndRememberFrame();
+    setIsUploadingKeyframe(true);
     setAspectWarning(null);
-    const { dataUrl, base64, width, height } = await fileToBase64AndDataUrl(file);
-    if (width > 0 && height > 0) {
-      const ratio = width / height;
-      const targetRatio = 9 / 16;
-      if (Math.abs(ratio - targetRatio) > 0.06) {
-        setAspectWarning(
-          `Uploaded image is ${width}×${height} (${ratio.toFixed(2)}:1). Recommended lossless 9:16 keyframe (1080×1920 / 0.56:1) for zero cropping.`,
-        );
+
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      const { width, height } = await probeImageDimensionsFromObjectUrl(objectUrl);
+      if (width > 0 && height > 0) {
+        const ratio = width / height;
+        const targetRatio = 9 / 16;
+        if (Math.abs(ratio - targetRatio) > 0.06) {
+          setAspectWarning(
+            `Uploaded image is ${width}×${height} (${ratio.toFixed(2)}:1). Recommended lossless 9:16 keyframe (1080×1920 / 0.56:1) for zero cropping.`,
+          );
+        }
       }
+
+      const lowerName = file.name.toLowerCase();
+      const ext =
+        lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || file.type === "image/jpeg"
+          ? ".jpg"
+          : lowerName.endsWith(".webp") || file.type === "image/webp"
+            ? ".webp"
+            : ".png";
+      const relPath = `keyframes/${activeSlide.id}${ext}`;
+      const prevImagePath = activeSlide.image;
+      const isPrevPathUsedElsewhere =
+        prevImagePath !== relPath &&
+        project.slides.some((s, idx) => idx !== activeSlideIdx && s.image === prevImagePath);
+
+      setAssetMap((prev) => {
+        const next = { ...prev, [relPath]: objectUrl };
+        if (prevImagePath !== relPath && !isPrevPathUsedElsewhere) {
+          delete next[prevImagePath];
+        }
+        return next;
+      });
+      setPendingUploads((prev) => {
+        const next: Record<string, PendingKeyframeUpload> = {
+          ...prev,
+          [relPath]: { relativePath: relPath, file },
+        };
+        if (prevImagePath !== relPath && !isPrevPathUsedElsewhere) {
+          delete next[prevImagePath];
+        }
+        return next;
+      });
+      updateSlide((s) => ({ ...s, image: relPath }));
+      lastPlayerFrameRef.current = slideStartFrames[activeSlideIdx] ?? 0;
+    } catch (err) {
+      URL.revokeObjectURL(objectUrl);
+      setStatusBanner({
+        kind: "err",
+        text: err instanceof Error ? err.message : "Failed to load selected keyframe.",
+      });
+    } finally {
+      ev.target.value = "";
+      setIsUploadingKeyframe(false);
     }
-    const ext = file.name.toLowerCase().endsWith(".jpg") || file.name.toLowerCase().endsWith(".jpeg")
-      ? ".jpg"
-      : file.name.toLowerCase().endsWith(".webp")
-        ? ".webp"
-        : ".png";
-    const relPath = `keyframes/${activeSlide.id}${ext}`;
-    setAssetMap((prev) => ({ ...prev, [relPath]: dataUrl }));
-    setPendingUploads((prev) => ({
-      ...prev,
-      [relPath]: { relativePath: relPath, base64Content: base64 },
-    }));
-    updateSlide((s) => ({ ...s, image: relPath }));
-    ev.target.value = "";
+  };
+
+  const handleSelectSlide = (idx: number) => {
+    setActiveSlideIdx(idx);
+    const targetFrame = slideStartFrames[idx] ?? 0;
+    lastPlayerFrameRef.current = targetFrame;
+    try {
+      playerRef.current?.seekTo(targetFrame);
+    } catch {
+      // Player may be suspended off-screen on mobile
+    }
   };
 
   const handleAddSlide = () => {
@@ -297,10 +440,29 @@ export const App: React.FC = () => {
 
   const handleDeleteSlide = () => {
     if (project.slides.length <= 1) return;
+    const removedImage = project.slides[activeSlideIdx]?.image;
+    const remainingSlides = project.slides.filter((_, idx) => idx !== activeSlideIdx);
+    const isImageStillUsed =
+      removedImage !== undefined && remainingSlides.some((s) => s.image === removedImage);
+
     setProject((prev) => ({
       ...prev,
       slides: prev.slides.filter((_, idx) => idx !== activeSlideIdx),
     }));
+    if (removedImage && !isImageStillUsed) {
+      setAssetMap((prev) => {
+        if (!(removedImage in prev)) return prev;
+        const next = { ...prev };
+        delete next[removedImage];
+        return next;
+      });
+      setPendingUploads((prev) => {
+        if (!(removedImage in prev)) return prev;
+        const next = { ...prev };
+        delete next[removedImage];
+        return next;
+      });
+    }
     setActiveSlideIdx((idx) => Math.max(0, idx - 1));
   };
 
@@ -323,14 +485,30 @@ export const App: React.FC = () => {
   };
 
   const handlePushAndRender = async () => {
+    // Pause and suspend the Player before resizing/uploading keyframes sequentially
+    pausePlayerAndRememberFrame();
+    const activeImages = new Set(project.slides.map((s) => s.image));
+    const uploads = Object.values(pendingUploads).filter((u) =>
+      activeImages.has(u.relativePath),
+    );
+
     try {
       setBusy(true);
+      setIsPushing(true);
+      setPushProgress({
+        phase: "preparing",
+        current: 0,
+        total: uploads.length,
+        label: "Preparing atomic push...",
+      });
       setStatusBanner(null);
-      const uploads = Object.values(pendingUploads);
+
       const msg =
         commitMessage.trim() ||
         `feat(${project.product_slug}): update project.json (${project.render_mode})`;
-      const { commitSha } = await atomicPushProduct(conn, project, uploads, msg);
+      const { commitSha } = await atomicPushProduct(conn, project, uploads, msg, {
+        onProgress: (progress) => setPushProgress(progress),
+      });
       setPendingUploads({});
       setCommitMessage("");
       setStatusBanner({
@@ -344,6 +522,8 @@ export const App: React.FC = () => {
         text: err instanceof Error ? err.message : String(err),
       });
     } finally {
+      setIsPushing(false);
+      setPushProgress(null);
       setBusy(false);
     }
   };
@@ -386,6 +566,54 @@ export const App: React.FC = () => {
   const activeCopy = activeSlide ? activeSlide.copy[activeVariant] : null;
   const expandedTargets = expandRenderTargets(project.render_targets);
 
+  // Suspend mounting the high-res Player during upload/push and whenever off-screen or
+  // covered by the Vault drawer on mobile to prevent iOS Safari WebContent OOM crashes.
+  const suspendPlayer =
+    isPushing ||
+    isUploadingKeyframe ||
+    (isMobileLayout && (!isPlayerInView || drawerOpen));
+
+  const previewWidth = isMobileLayout
+    ? Math.min(specs.width, MOBILE_PREVIEW_WIDTH)
+    : specs.width;
+  const previewHeight = isMobileLayout
+    ? Math.min(specs.height, MOBILE_PREVIEW_HEIGHT)
+    : specs.height;
+
+  const playerInputProps = useMemo(
+    () => ({
+      project,
+      variant: activeVariant,
+      assetMap,
+      cutoutMap: EMPTY_CUTOUT_MAP,
+      audioSrc: audioUrl,
+      showSafeZones,
+      showGridZones,
+    }),
+    [project, activeVariant, assetMap, audioUrl, showSafeZones, showGridZones],
+  );
+
+  const clampedInitialFrame = Math.min(
+    Math.max(0, lastPlayerFrameRef.current),
+    Math.max(0, totalFrames - 1),
+  );
+
+  const pushProgressPct =
+    pushProgress && pushProgress.total > 0
+      ? Math.min(
+          100,
+          Math.round(
+            (pushProgress.phase === "finalizing"
+              ? pushProgress.total
+              : pushProgress.current) /
+              pushProgress.total *
+              100,
+          ),
+        )
+      : pushProgress?.phase === "finalizing"
+        ? 95
+        : 15;
+
   return (
     <div className="studio-shell">
       <header className="topbar">
@@ -396,13 +624,22 @@ export const App: React.FC = () => {
           </div>
         </div>
         <div className="topbar-actions">
-          <button type="button" onClick={() => setDrawerOpen(true)}>
+          <button
+            type="button"
+            onClick={() => {
+              pausePlayerAndRememberFrame();
+              setDrawerOpen(true);
+            }}
+          >
             {conn.pat ? "Vault ✓" : "Connect"}
           </button>
           <button
             type="button"
             className="primary"
-            onClick={() => setActiveTab("push")}
+            onClick={() => {
+              if (isMobileLayout) pausePlayerAndRememberFrame();
+              setActiveTab("push");
+            }}
           >
             Push
           </button>
@@ -412,26 +649,47 @@ export const App: React.FC = () => {
       <main className="workspace">
         {/* LEFT / TOP: Live Shared Remotion Player Canvas */}
         <section className="panel preview-pane">
-          <div className="player-frame">
-            <Player
-              component={ProductVideo}
-              inputProps={{
-                project,
-                variant: activeVariant,
-                assetMap,
-                cutoutMap: {},
-                audioSrc: audioUrl,
-                showSafeZones,
-                showGridZones,
-              }}
-              durationInFrames={totalFrames}
-              compositionWidth={specs.width}
-              compositionHeight={specs.height}
-              fps={specs.fps}
-              controls
-              loop
-              style={{ width: "100%", height: "100%" }}
-            />
+          <div className="player-frame" ref={playerFrameRef}>
+            {suspendPlayer ? (
+              <div className="player-placeholder" role="status" aria-live="polite">
+                <div className="player-placeholder-title">
+                  {isPushing
+                    ? pushProgress?.label ?? "Pushing to GitHub..."
+                    : isUploadingKeyframe
+                      ? "Loading keyframe..."
+                      : "Preview paused"}
+                </div>
+                <div className="player-placeholder-sub">
+                  {isPushing
+                    ? "Player paused while normalizing (max 1080×1920) and uploading blobs sequentially."
+                    : isUploadingKeyframe
+                      ? "Preparing object URL preview."
+                      : "Paused off-screen to keep mobile memory low."}
+                </div>
+                {isPushing && pushProgress ? (
+                  <div className="progress-track" aria-hidden="true">
+                    <div
+                      className="progress-fill"
+                      style={{ width: `${pushProgressPct}%` }}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <Player
+                ref={playerRef}
+                component={ProductVideo}
+                inputProps={playerInputProps}
+                initialFrame={clampedInitialFrame}
+                durationInFrames={totalFrames}
+                compositionWidth={previewWidth}
+                compositionHeight={previewHeight}
+                fps={specs.fps}
+                controls
+                loop
+                style={{ width: "100%", height: "100%" }}
+              />
+            )}
           </div>
 
           {/* Instant Variant Switcher */}
@@ -491,6 +749,9 @@ export const App: React.FC = () => {
                 type="button"
                 className={`tab-btn ${activeTab === tab ? "active" : ""}`}
                 onClick={() => {
+                  if (isMobileLayout && (tab === "push" || tab === "releases")) {
+                    pausePlayerAndRememberFrame();
+                  }
                   setActiveTab(tab);
                   if (tab === "push") void handleRefreshStatus();
                   if (tab === "releases") void handleRefreshReleases();
@@ -670,7 +931,7 @@ export const App: React.FC = () => {
                     key={s.id}
                     type="button"
                     className={`slide-chip ${idx === activeSlideIdx ? "active" : ""}`}
-                    onClick={() => setActiveSlideIdx(idx)}
+                    onClick={() => handleSelectSlide(idx)}
                   >
                     #{idx + 1} · {s.duration_sec}s
                   </button>
@@ -708,6 +969,7 @@ export const App: React.FC = () => {
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
+                  disabled={isUploadingKeyframe || isPushing}
                   onChange={(e) => void handleUploadKeyframe(e)}
                 />
               </div>
@@ -1056,14 +1318,26 @@ export const App: React.FC = () => {
             <div>
               <div className="banner ok">
                 Single atomic Git Data API commit pushes <code>products/{project.product_slug}/project.json</code> +{" "}
-                <strong>{Object.keys(pendingUploads).length}</strong> uploaded keyframe(s) in 1 trigger.
+                <strong>{Object.keys(pendingUploads).length}</strong> uploaded keyframe(s) (normalized to max 1080×1920, uploaded 1-by-1) in 1 trigger.
               </div>
+              {pushProgress ? (
+                <div className="progress-card" role="status" aria-live="polite">
+                  <div>{pushProgress.label}</div>
+                  <div className="progress-track" aria-hidden="true">
+                    <div
+                      className="progress-fill"
+                      style={{ width: `${pushProgressPct}%` }}
+                    />
+                  </div>
+                </div>
+              ) : null}
               <div className="field">
                 <label className="field-label">Commit Message (Optional)</label>
                 <input
                   type="text"
                   placeholder={`feat(${project.product_slug}): render ${project.render_mode}`}
                   value={commitMessage}
+                  disabled={isPushing}
                   onChange={(e) => setCommitMessage(e.target.value)}
                 />
               </div>
@@ -1075,7 +1349,7 @@ export const App: React.FC = () => {
                   disabled={busy}
                   onClick={() => void handlePushAndRender()}
                 >
-                  {busy ? "Working..." : "Atomic Push & Cloud Render"}
+                  {pushProgress?.label ?? (busy ? "Working..." : "Atomic Push & Cloud Render")}
                 </button>
                 <button
                   type="button"
@@ -1231,6 +1505,11 @@ export const App: React.FC = () => {
 
             <div className="field">
               <label className="field-label">Existing Vault Products ({vaultProducts.length})</label>
+              {loadProgressText ? (
+                <div className="banner ok" role="status" aria-live="polite">
+                  {loadProgressText}
+                </div>
+              ) : null}
               {vaultProducts.length === 0 ? (
                 <div style={{ fontSize: 13, color: "var(--muted)" }}>
                   No products loaded yet. Tap &ldquo;Save &amp; List Products&rdquo;.
@@ -1241,6 +1520,7 @@ export const App: React.FC = () => {
                     <button
                       key={slug}
                       type="button"
+                      disabled={busy}
                       onClick={() => void handleLoadProduct(slug)}
                     >
                       Load {slug}
