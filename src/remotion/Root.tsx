@@ -46,6 +46,7 @@ export const RemotionRoot: React.FC = () => {
         variant: "en_soft",
         assetMap: {},
         cutoutMap: {},
+        depthMap: {},
         showSafeZones: false,
         showGridZones: false,
       }}

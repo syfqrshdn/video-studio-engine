@@ -77,6 +77,7 @@ const LAYOUT_OPTIONS: readonly SlideLayout[] = [
   "comparison_split",
   "spec_pills",
   "outro",
+  "stage_3d",
 ];
 
 const THEME_OPTIONS: readonly ThemeId[] = [

@@ -31,8 +31,10 @@ jobs:
       product_slug: ${{ steps.inspect.outputs.product_slug }}
       render_mode: ${{ steps.inspect.outputs.render_mode }}
       needs_cutouts: ${{ steps.inspect.outputs.needs_cutouts }}
+      needs_depth_maps: ${{ steps.inspect.outputs.needs_depth_maps }}
       variants: ${{ steps.inspect.outputs.variants }}
       image_hash: ${{ steps.inspect.outputs.image_hash }}
+      depth_image_hash: ${{ steps.inspect.outputs.depth_image_hash }}
       summary_md: ${{ steps.inspect.outputs.summary_md }}
 
     steps:
@@ -82,6 +84,8 @@ jobs:
           if [ -z "${SLUG}" ]; then
             echo "No changed products/<slug>/ files detected — skipping cleanly."
             echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "needs_cutouts=false" >> "$GITHUB_OUTPUT"
+            echo "needs_depth_maps=false" >> "$GITHUB_OUTPUT"
             echo "variants=[]" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -99,7 +103,9 @@ jobs:
             import path from "node:path";
             import {
               expandRenderTargets,
+              isStage3DSlide,
               projectNeedsCutouts,
+              projectNeedsDepthMaps,
               resolveRenderSpecs,
               validateProjectJson,
             } from "./src/schema/projectSchema";
@@ -115,24 +121,35 @@ jobs:
             const specs = resolveRenderSpecs(project, modeOverride);
             const variants = expandRenderTargets(project.render_targets);
             const needsCutouts = projectNeedsCutouts(project);
+            const needsDepthMaps = projectNeedsDepthMaps(project);
 
             const hasher = crypto.createHash("sha256");
+            const depthHasher = crypto.createHash("sha256");
             const prodDir = path.dirname(projectFile);
             for (const s of project.slides) {
-              if (!s.depth_layer && !s.auto_studio) continue;
               const p = path.resolve(prodDir, s.image);
-              hasher.update(`${s.id}:${s.depth_config.cutout_feather}:`);
-              if (fs.existsSync(p)) hasher.update(fs.readFileSync(p));
+              const bytes = fs.existsSync(p) ? fs.readFileSync(p) : null;
+              if (s.depth_layer || s.auto_studio) {
+                hasher.update(`${s.id}:${s.depth_config.cutout_feather}:`);
+                if (bytes) hasher.update(bytes);
+              }
+              if (isStage3DSlide(s)) {
+                depthHasher.update(`${s.id}:depth-v2-small:`);
+                if (bytes) depthHasher.update(bytes);
+              }
             }
             const imgHash = hasher.digest("hex").slice(0, 16);
+            const depthImgHash = depthHasher.digest("hex").slice(0, 16);
 
             const out = process.env.GITHUB_OUTPUT!;
             fs.appendFileSync(out, `should_run=true\n`);
             fs.appendFileSync(out, `product_slug=${project.product_slug}\n`);
             fs.appendFileSync(out, `render_mode=${specs.mode}\n`);
             fs.appendFileSync(out, `needs_cutouts=${needsCutouts}\n`);
+            fs.appendFileSync(out, `needs_depth_maps=${needsDepthMaps}\n`);
             fs.appendFileSync(out, `variants=${JSON.stringify(variants)}\n`);
             fs.appendFileSync(out, `image_hash=${imgHash}\n`);
+            fs.appendFileSync(out, `depth_image_hash=${depthImgHash}\n`);
             fs.appendFileSync(
               out,
               `summary_md=Theme: ${project.theme} | Motion: ${project.motion_preset} | Closing: ${project.closing_style} | ${specs.width}x${specs.height}@${specs.fps}fps\n`,
@@ -197,13 +214,74 @@ jobs:
           path: out/cutouts
           retention-days: 1
 
+  depth_maps:
+    name: Depth Anything V2 Maps (${{ needs.detect.outputs.product_slug }})
+    needs: detect
+    if: needs.detect.outputs.should_run == 'true' && needs.detect.outputs.needs_depth_maps == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout Product Vault
+        uses: actions/checkout@v4
+        with:
+          path: vault
+
+      - name: Checkout video-studio-engine
+        uses: actions/checkout@v4
+        with:
+          repository: syfqrshdn/video-studio-engine
+          ref: ${{ inputs.engine_ref || 'v1' }}
+          path: engine
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: engine/requirements-depth.txt
+
+      - name: Cache Depth Anything V2 Small Hugging Face weights (~/.cache/huggingface)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: ${{ runner.os }}-depth-anything-v2-small-v1
+
+      - name: Cache SHA-256 product depth maps
+        uses: actions/cache@v4
+        with:
+          path: .cache/depth_maps
+          key: ${{ runner.os }}-depth-maps-${{ needs.detect.outputs.product_slug }}-${{ needs.detect.outputs.depth_image_hash }}
+          restore-keys: |
+            ${{ runner.os }}-depth-maps-${{ needs.detect.outputs.product_slug }}-
+
+      - name: Install CPU-only PyTorch & Depth Anything V2 dependencies
+        run: |
+          pip install --quiet --index-url https://download.pytorch.org/whl/cpu torch
+          pip install --quiet -r engine/requirements-depth.txt
+
+      - name: Generate Depth Anything V2 Small maps for stage_3d slides
+        run: |
+          python3 engine/scripts/generate_depth_maps.py \
+            --project "vault/products/${{ needs.detect.outputs.product_slug }}/project.json" \
+            --cache-dir ".cache/depth_maps" \
+            --out-dir "out/depth_maps"
+
+      - name: Upload temporary depth maps artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: depth-maps-${{ needs.detect.outputs.product_slug }}
+          path: out/depth_maps
+          retention-days: 1
+
   render:
     name: Render ${{ matrix.variant }} (${{ needs.detect.outputs.render_mode }})
-    needs: [detect, cutouts]
+    needs: [detect, cutouts, depth_maps]
     if: >-
       always() &&
       needs.detect.outputs.should_run == 'true' &&
-      (needs.cutouts.result == 'success' || needs.cutouts.result == 'skipped')
+      (needs.cutouts.result == 'success' || needs.cutouts.result == 'skipped') &&
+      (needs.depth_maps.result == 'success' || needs.depth_maps.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -263,6 +341,13 @@ jobs:
           name: cutouts-${{ needs.detect.outputs.product_slug }}
           path: out/cutouts
 
+      - name: Download Depth Anything V2 maps
+        if: needs.detect.outputs.needs_depth_maps == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: depth-maps-${{ needs.detect.outputs.product_slug }}
+          path: out/depth_maps
+
       - name: Render & master variant MP4 (-14 LUFS, H.264 High yuv420p)
         run: |
           SLUG="${{ needs.detect.outputs.product_slug }}"
@@ -273,12 +358,18 @@ jobs:
           if [ -d "$(pwd)/out/cutouts" ]; then
             CUTOUT_ARG=(--cutout-dir "$(pwd)/out/cutouts")
           fi
+          DEPTH_ARG=()
+          if [ -d "$(pwd)/out/depth_maps" ]; then
+            DEPTH_ARG=(--depth-dir "$(pwd)/out/depth_maps")
+          fi
           cd engine
           npx tsx scripts/render_variant.ts \
             --project "$(pwd)/../vault/products/${SLUG}/project.json" \
             --variant "${VARIANT}" \
             --mode "${MODE}" \
+            --gl angle \
             "${CUTOUT_ARG[@]}" \
+            "${DEPTH_ARG[@]}" \
             --out "${OUT_FILE}"
 
       - name: Upload raw MP4 artifact
