@@ -142,9 +142,9 @@ export const HeroHookSlide: React.FC<SlideLayoutProps> = ({
         </div>
 
         {/* Optional Bottom Safe-Zone Promo / CTA Pill */}
-        {copy.promo_pill || copy.cta_label ? (
+        {copy.promo_pill?.trim() || copy.cta_label?.trim() ? (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
-            {copy.promo_pill ? (
+            {copy.promo_pill?.trim() ? (
               <div
                 style={{
                   backgroundColor: theme.accent_color,
@@ -162,7 +162,7 @@ export const HeroHookSlide: React.FC<SlideLayoutProps> = ({
                 {copy.promo_pill}
               </div>
             ) : null}
-            {copy.cta_label ? (
+            {copy.cta_label?.trim() ? (
               <div
                 style={{
                   backgroundColor: cardBg,

@@ -35,56 +35,59 @@ export const SpecPillsSlide: React.FC<SlideLayoutProps> = ({
           left: TIKTOK_SAFE_BOUNDS.left,
           top: TIKTOK_SAFE_BOUNDS.top + 16,
           width: TIKTOK_SAFE_BOUNDS.width,
-          height: TIKTOK_SAFE_BOUNDS.height - 32,
+          maxHeight: TIKTOK_SAFE_BOUNDS.height - 32,
           display: "flex",
           flexDirection: "column",
-          justifyContent: "space-between",
+          justifyContent: "flex-start",
+          gap: 18,
         }}
       >
         {/* Top Header */}
-        <div
-          style={{
-            backgroundColor: cardBg,
-            border: `${theme.line_width}px solid ${theme.surface_border}`,
-            borderRadius: theme.card_radius,
-            padding: "20px 26px",
-            backdropFilter: "blur(12px)",
-            opacity: headerProgress,
-          }}
-        >
-          {copy.badge ? (
-            <div
-              style={{
-                fontFamily: theme.font_mono,
-                fontSize: 19,
-                fontWeight: 700,
-                letterSpacing: "0.09em",
-                textTransform: "uppercase",
-                color: theme.accent_color,
-                marginBottom: 6,
-              }}
-            >
-              {copy.badge}
-            </div>
-          ) : null}
-          {copy.headline ? (
-            <div
-              style={{
-                fontFamily: theme.font_display,
-                fontSize: 50,
-                fontWeight: 800,
-                lineHeight: 1.08,
-                letterSpacing: "-0.025em",
-                color: theme.text_primary,
-              }}
-            >
-              {copy.headline}
-            </div>
-          ) : null}
-        </div>
+        {copy.badge?.trim() || copy.headline?.trim() ? (
+          <div
+            style={{
+              backgroundColor: cardBg,
+              border: `${theme.line_width}px solid ${theme.surface_border}`,
+              borderRadius: theme.card_radius,
+              padding: "20px 26px",
+              backdropFilter: "blur(12px)",
+              opacity: headerProgress,
+            }}
+          >
+            {copy.badge?.trim() ? (
+              <div
+                style={{
+                  fontFamily: theme.font_mono,
+                  fontSize: 19,
+                  fontWeight: 700,
+                  letterSpacing: "0.09em",
+                  textTransform: "uppercase",
+                  color: theme.accent_color,
+                  marginBottom: 6,
+                }}
+              >
+                {copy.badge}
+              </div>
+            ) : null}
+            {copy.headline?.trim() ? (
+              <div
+                style={{
+                  fontFamily: theme.font_display,
+                  fontSize: 50,
+                  fontWeight: 800,
+                  lineHeight: 1.08,
+                  letterSpacing: "-0.025em",
+                  color: theme.text_primary,
+                }}
+              >
+                {copy.headline}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
-        {/* Staggered Spec Pill Stack */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        {/* Staggered Spec Pill Stack (upper-middle safe zone, clear of lower-half product) */}
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {pills.map((label, idx) => {
             const p = spring({
               frame: Math.max(0, frame - (6 + idx * 7)),
@@ -106,7 +109,7 @@ export const SpecPillsSlide: React.FC<SlideLayoutProps> = ({
                   border: `${theme.line_width}px solid ${theme.surface_border}`,
                   borderLeft: `5px solid ${theme.accent_color}`,
                   borderRadius: theme.card_radius,
-                  padding: "16px 22px",
+                  padding: "14px 20px",
                   backdropFilter: "blur(14px)",
                   opacity: p,
                   transform: `translate3d(${interpolate(p, [0, 1], [-22, 0]).toFixed(2)}px, 0px, 0px)`,
@@ -126,7 +129,7 @@ export const SpecPillsSlide: React.FC<SlideLayoutProps> = ({
                 <div
                   style={{
                     fontFamily: theme.font_body,
-                    fontSize: 27,
+                    fontSize: 26,
                     fontWeight: 700,
                     color: theme.text_primary,
                   }}

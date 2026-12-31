@@ -86,15 +86,17 @@ export const DepthStage: React.FC<DepthStageProps> = ({
         />
       )}
 
-      {/* Layer 2: Subtle Theme CAD Blueprint Grid & Depth Vignette */}
-      <AbsoluteFill
-        style={{
-          backgroundImage: `linear-gradient(to right, ${theme.grid_color} 1px, transparent 1px), linear-gradient(to bottom, ${theme.grid_color} 1px, transparent 1px)`,
-          backgroundSize: "72px 72px",
-          opacity: theme.grid_opacity,
-          pointerEvents: "none",
-        }}
-      />
+      {/* Layer 2: Subtle Theme CAD Blueprint Grid (when enabled) & Depth Vignette */}
+      {theme.grid_opacity > 0 ? (
+        <AbsoluteFill
+          style={{
+            backgroundImage: `linear-gradient(to right, ${theme.grid_color} 1px, transparent 1px), linear-gradient(to bottom, ${theme.grid_color} 1px, transparent 1px)`,
+            backgroundSize: "72px 72px",
+            opacity: theme.grid_opacity,
+            pointerEvents: "none",
+          }}
+        />
+      ) : null}
       <AbsoluteFill
         style={{
           background: `linear-gradient(180deg, ${theme.vignette_color} 0%, rgba(0,0,0,0) 28%, rgba(0,0,0,0) 64%, ${theme.vignette_color} 100%)`,
@@ -103,7 +105,7 @@ export const DepthStage: React.FC<DepthStageProps> = ({
       />
 
       {/* Layer 3: Z-space giant kinetic depth text (strictly BEHIND cutout when depth_layer=true) */}
-      {depthText ? (
+      {depthText?.trim() ? (
         <AbsoluteFill
           style={{
             justifyContent: "center",
