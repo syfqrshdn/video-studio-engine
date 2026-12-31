@@ -42,12 +42,12 @@ const ZONE_PRESETS: Record<
   HumanHighlightZoneId,
   { readonly yRatio: number; readonly radiusRatio: number; readonly defaultColor: string }
 > = {
-  core: { yRatio: 0.56, radiusRatio: 0.24, defaultColor: "#38BDF8" },
-  "lower-back": { yRatio: 0.53, radiusRatio: 0.25, defaultColor: "#F59E0B" },
-  hips: { yRatio: 0.47, radiusRatio: 0.26, defaultColor: "#38BDF8" },
-  knees: { yRatio: 0.28, radiusRatio: 0.22, defaultColor: "#F59E0B" },
-  shoulders: { yRatio: 0.80, radiusRatio: 0.29, defaultColor: "#38BDF8" },
-  neck: { yRatio: 0.87, radiusRatio: 0.14, defaultColor: "#38BDF8" },
+  core: { yRatio: 0.56, radiusRatio: 0.21, defaultColor: "#22D3EE" },
+  "lower-back": { yRatio: 0.53, radiusRatio: 0.22, defaultColor: "#F59E0B" },
+  hips: { yRatio: 0.47, radiusRatio: 0.23, defaultColor: "#38BDF8" },
+  knees: { yRatio: 0.28, radiusRatio: 0.2, defaultColor: "#F59E0B" },
+  shoulders: { yRatio: 0.8, radiusRatio: 0.26, defaultColor: "#38BDF8" },
+  neck: { yRatio: 0.87, radiusRatio: 0.13, defaultColor: "#38BDF8" },
 };
 
 export type WireframeHumanProps = {
@@ -62,13 +62,13 @@ export type WireframeHumanProps = {
    * - Right: 1.0x speed + glowing cyan 360° core bracing ring around waist
    */
   readonly compareMode?: WireframeCompareMode;
-  /** Normalized standing height in Three.js world units (default: 2.5). */
+  /** Normalized standing height in Three.js world units (default: 2.15). */
   readonly targetHeight?: number;
-  /** Primary glowing wireframe color (default: cyan "#38BDF8"). */
+  /** Primary blueprint scanline color (default: cyan "#38BDF8"). */
   readonly wireframeColor?: string;
-  /** Secondary highlight emissive color (default: crisp cool white "#E0F2FE"). */
+  /** Subtle Fresnel rim glow color (default: bright cyan "#67E8F9"). */
   readonly emissiveColor?: string;
-  /** Wireframe opacity (default: 0.88). */
+  /** Scanline intensity scalar (default: 0.92). */
   readonly opacity?: number;
   /** Animation playback speed multiplier in single mode (default: 1). */
   readonly playbackRate?: number;
@@ -76,7 +76,7 @@ export type WireframeHumanProps = {
   readonly leftPlaybackRate?: number;
   /** Right figure speed in split-compare mode (default: 1.0). */
   readonly rightPlaybackRate?: number;
-  /** Horizontal separation in world units for split-compare mode (default: 1.85). */
+  /** Tight horizontal separation in world units for split-compare mode (default: 1.18). */
   readonly splitSpacing?: number;
   /** Starting frame offset into the FBX animation clip (default: 0). */
   readonly frameOffset?: number;
@@ -110,6 +110,102 @@ export const hasHumanAnimation = (animation: string): boolean => {
 };
 
 /**
+ * Builds a sleek dark matte architectural mannequin material with crisp horizontal
+ * cyan blueprint scanlines and glowing Fresnel rim edges via `onBeforeCompile`.
+ * Preserves 100% of Three.js native skeletal skinning (`USE_SKINNING`) with zero
+ * messy triangle wireframe artifacts in headless Chromium WebGL (`swangle`).
+ */
+const createBlueprintMannequinMaterial = ({
+  baseColor,
+  scanColor,
+  rimColor,
+  scanFreq = 14.0,
+  scanStrength = 0.88,
+  rimStrength = 1.45,
+}: {
+  readonly baseColor: string;
+  readonly scanColor: string;
+  readonly rimColor: string;
+  readonly scanFreq?: number;
+  readonly scanStrength?: number;
+  readonly rimStrength?: number;
+}): THREE.MeshStandardMaterial => {
+  const mat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(baseColor),
+    roughness: 0.82,
+    metalness: 0.12,
+    emissive: new THREE.Color("#000000"),
+  });
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uScanColor = { value: new THREE.Color(scanColor) };
+    shader.uniforms.uRimColor = { value: new THREE.Color(rimColor) };
+    shader.uniforms.uScanFreq = { value: scanFreq };
+    shader.uniforms.uScanStrength = { value: scanStrength };
+    shader.uniforms.uRimStrength = { value: rimStrength };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        [
+          "#include <common>",
+          "varying vec3 vBpWorldPos;",
+          "varying vec3 vBpViewNormal;",
+          "varying vec3 vBpViewDir;",
+        ].join("\n"),
+      )
+      .replace(
+        "#include <project_vertex>",
+        [
+          "#include <project_vertex>",
+          "vBpWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;",
+          "vBpViewNormal = normalize(transformedNormal);",
+          "vBpViewDir = normalize(-mvPosition.xyz);",
+        ].join("\n"),
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        [
+          "#include <common>",
+          "uniform vec3 uScanColor;",
+          "uniform vec3 uRimColor;",
+          "uniform float uScanFreq;",
+          "uniform float uScanStrength;",
+          "uniform float uRimStrength;",
+          "varying vec3 vBpWorldPos;",
+          "varying vec3 vBpViewNormal;",
+          "varying vec3 vBpViewDir;",
+        ].join("\n"),
+      )
+      .replace(
+        "#include <emissivemap_fragment>",
+        [
+          "#include <emissivemap_fragment>",
+          // Crisp horizontal cyan blueprint scanlines (world Y)
+          "float bpPhase = fract(vBpWorldPos.y * uScanFreq);",
+          "float bpDist = min(bpPhase, 1.0 - bpPhase);",
+          "float bpLine = 1.0 - smoothstep(0.030, 0.085, bpDist);",
+          // Accent elevation contour every 4th scanline
+          "float bpMajorPhase = fract(vBpWorldPos.y * (uScanFreq * 0.25));",
+          "float bpMajorDist = min(bpMajorPhase, 1.0 - bpMajorPhase);",
+          "float bpMajor = 1.0 - smoothstep(0.020, 0.052, bpMajorDist);",
+          // Smooth glowing Fresnel rim edge highlight
+          "vec3 bpN = normalize(vBpViewNormal);",
+          "vec3 bpV = normalize(vBpViewDir);",
+          "float bpFresnel = pow(1.0 - clamp(abs(dot(bpN, bpV)), 0.0, 1.0), 2.35);",
+          "totalEmissiveRadiance += uScanColor * (bpLine * 0.78 + bpMajor * 0.55) * uScanStrength;",
+          "totalEmissiveRadiance += uRimColor * bpFresnel * uRimStrength;",
+        ].join("\n"),
+      );
+  };
+
+  mat.customProgramCacheKey = () => "blueprint-scanline-mannequin-v1";
+  return mat;
+};
+
+/**
  * Deterministic 3D anatomical highlight rings driven strictly by useCurrentFrame().
  */
 const AnatomicalHighlightRings: React.FC<{
@@ -139,28 +235,40 @@ const AnatomicalHighlightRings: React.FC<{
         return (
           <group
             key={`${spec.zone}-${idx}`}
-            position={[0, y, 0]}
+            position={[0, y, spec.zone === "lower-back" ? -0.04 : 0]}
             rotation={[spec.tiltX ?? 0, 0, 0]}
             scale={[pulseScale, 1, pulseScale]}
           >
             {/* Primary glowing torus highlight ring */}
             <mesh rotation={[Math.PI / 2, 0, 0]}>
               <torusGeometry
-                args={[radius, spec.bracing360 ? 0.024 : 0.018, 16, 72]}
+                args={[radius, spec.bracing360 ? 0.022 : 0.02, 16, 72]}
               />
-              <meshBasicMaterial color={color} transparent opacity={0.95} />
+              <meshBasicMaterial color={color} transparent opacity={0.96} />
             </mesh>
 
-            {/* Secondary vertical 360° rigid-wall bracing band for belted core highlight */}
+            {/* 360° rigid-wall bracing band for belted core highlight */}
             {spec.bracing360 ? (
               <>
-                <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0.09, 0]}>
+                <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0.085, 0]}>
                   <torusGeometry args={[radius * 1.03, 0.012, 12, 64]} />
-                  <meshBasicMaterial color="#E0F2FE" transparent opacity={0.85} />
+                  <meshBasicMaterial color="#E0F2FE" transparent opacity={0.88} />
                 </mesh>
-                <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, -0.09, 0]}>
+                <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, -0.085, 0]}>
                   <torusGeometry args={[radius * 1.03, 0.012, 12, 64]} />
-                  <meshBasicMaterial color="#E0F2FE" transparent opacity={0.85} />
+                  <meshBasicMaterial color="#E0F2FE" transparent opacity={0.88} />
+                </mesh>
+                <mesh>
+                  <cylinderGeometry
+                    args={[radius * 1.01, radius * 1.01, 0.17, 48, 1, true]}
+                  />
+                  <meshBasicMaterial
+                    color={color}
+                    transparent
+                    opacity={0.22}
+                    side={THREE.DoubleSide}
+                    depthWrite={false}
+                  />
                 </mesh>
               </>
             ) : null}
@@ -168,23 +276,23 @@ const AnatomicalHighlightRings: React.FC<{
             {/* Outer counter-rotating segmented telemetry halo */}
             <mesh rotation={[-Math.PI / 2, 0, spinZ]}>
               <ringGeometry
-                args={[radius * 1.14, radius * 1.2, 64, 1, 0, Math.PI * 1.55]}
+                args={[radius * 1.14, radius * 1.21, 64, 1, 0, Math.PI * 1.55]}
               />
               <meshBasicMaterial
                 color={color}
                 transparent
-                opacity={0.58}
+                opacity={0.62}
                 side={THREE.DoubleSide}
               />
             </mesh>
 
             {/* Soft radial plane glow */}
             <mesh rotation={[-Math.PI / 2, 0, 0]}>
-              <ringGeometry args={[radius * 0.74, radius * 1.06, 48]} />
+              <ringGeometry args={[radius * 0.72, radius * 1.06, 48]} />
               <meshBasicMaterial
                 color={color}
                 transparent
-                opacity={0.22}
+                opacity={0.24}
                 side={THREE.DoubleSide}
                 depthWrite={false}
               />
@@ -197,13 +305,17 @@ const AnatomicalHighlightRings: React.FC<{
 };
 
 /**
- * Single skinned Mixamo wireframe instance driven 100% deterministically by useCurrentFrame().
+ * Single skinned Mixamo scanline-mannequin instance driven 100% deterministically
+ * by `useCurrentFrame()`.
  */
-const WireframeHumanInstance: React.FC<{
+const ScanlineHumanInstance: React.FC<{
   readonly fbx: THREE.Group;
   readonly targetHeight: number;
-  readonly wireframeColor: string;
-  readonly opacity: number;
+  readonly baseColor: string;
+  readonly scanColor: string;
+  readonly rimColor: string;
+  readonly scanStrength: number;
+  readonly rimStrength: number;
   readonly playbackRate: number;
   readonly frameOffset: number;
   readonly loop: boolean;
@@ -214,8 +326,11 @@ const WireframeHumanInstance: React.FC<{
 }> = ({
   fbx,
   targetHeight,
-  wireframeColor,
-  opacity,
+  baseColor,
+  scanColor,
+  rimColor,
+  scanStrength,
+  rimStrength,
   playbackRate,
   frameOffset,
   loop,
@@ -227,23 +342,24 @@ const WireframeHumanInstance: React.FC<{
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
-  // MeshBasicMaterial wireframe stays uniformly luminous in headless software WebGL (swangle)
-  const wireMaterial = useMemo(
+  const mannequinMaterial = useMemo(
     () =>
-      new THREE.MeshBasicMaterial({
-        color: new THREE.Color(wireframeColor),
-        wireframe: true,
-        transparent: true,
-        opacity,
+      createBlueprintMannequinMaterial({
+        baseColor,
+        scanColor,
+        rimColor,
+        scanFreq: 14.0,
+        scanStrength,
+        rimStrength,
       }),
-    [wireframeColor, opacity],
+    [baseColor, scanColor, rimColor, scanStrength, rimStrength],
   );
 
   useEffect(() => {
     return () => {
-      wireMaterial.dispose();
+      mannequinMaterial.dispose();
     };
-  }, [wireMaterial]);
+  }, [mannequinMaterial]);
 
   const clip = useMemo(() => {
     const clips = fbx.animations ?? [];
@@ -256,8 +372,8 @@ const WireframeHumanInstance: React.FC<{
     cloned.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) {
         const mesh = child as THREE.Mesh;
-        mesh.material = wireMaterial;
-        mesh.castShadow = false;
+        mesh.material = mannequinMaterial;
+        mesh.castShadow = true;
         mesh.receiveShadow = false;
         mesh.frustumCulled = false;
       }
@@ -286,7 +402,7 @@ const WireframeHumanInstance: React.FC<{
       : [0, 0, 0];
 
     return { clonedRoot: cloned, mixer: m, scaleFactor: s, offset: off };
-  }, [fbx, clip, targetHeight, wireMaterial]);
+  }, [fbx, clip, targetHeight, mannequinMaterial]);
 
   useEffect(() => {
     return () => {
@@ -334,6 +450,7 @@ const WireframeHumanLoaded: React.FC<{
   readonly compareMode: WireframeCompareMode;
   readonly targetHeight: number;
   readonly wireframeColor: string;
+  readonly emissiveColor: string;
   readonly opacity: number;
   readonly playbackRate: number;
   readonly leftPlaybackRate: number;
@@ -350,6 +467,7 @@ const WireframeHumanLoaded: React.FC<{
   compareMode,
   targetHeight,
   wireframeColor,
+  emissiveColor,
   opacity,
   playbackRate,
   leftPlaybackRate,
@@ -366,26 +484,32 @@ const WireframeHumanLoaded: React.FC<{
 
   if (compareMode === "split-compare") {
     const halfSpan = splitSpacing / 2;
-    const splitHeight = targetHeight * 0.92;
+    const splitHeight = targetHeight;
+    // Compensate depth slightly for the diagonal 3/4 camera (+X, +Z) so both lifters
+    // sit at identical camera distance with equal scale and zero overlap.
+    const diagDepthOffset = 0.22;
     const dividerPoints: ReadonlyArray<[number, number, number]> = [
-      [position[0], position[1], position[2] + 0.15],
-      [position[0], position[1] + splitHeight + 0.3, position[2] + 0.15],
+      [position[0], position[1], position[2] + 0.08],
+      [position[0], position[1] + splitHeight + 0.12, position[2] + 0.08],
     ];
 
     return (
       <group>
         {/* LEFT (e.g. BELTLESS): 0.75x speed + amber lower-back warning ring */}
-        <WireframeHumanInstance
+        <ScanlineHumanInstance
           fbx={fbx}
           targetHeight={splitHeight}
-          wireframeColor="#CBD5E1"
-          opacity={opacity * 0.85}
+          baseColor="#0B1220"
+          scanColor="#7DD3FC"
+          rimColor="#F59E0B"
+          scanStrength={opacity * 0.62}
+          rimStrength={1.05}
           playbackRate={leftPlaybackRate}
           frameOffset={frameOffset}
           loop={loop}
           clipIndex={clipIndex}
-          position={[position[0] - halfSpan, position[1], position[2]]}
-          rotation={[rotation[0], rotation[1] + 0.28, rotation[2]]}
+          position={[position[0] - halfSpan, position[1], position[2] + diagDepthOffset]}
+          rotation={[rotation[0], rotation[1] - 0.42, rotation[2]]}
           highlights={[
             {
               zone: "lower-back",
@@ -401,21 +525,24 @@ const WireframeHumanLoaded: React.FC<{
           color={wireframeColor}
           lineWidth={1.5}
           transparent
-          opacity={0.35}
+          opacity={0.38}
         />
 
         {/* RIGHT (e.g. BELTED): 1.0x speed + glowing cyan 360° core bracing ring */}
-        <WireframeHumanInstance
+        <ScanlineHumanInstance
           fbx={fbx}
           targetHeight={splitHeight}
-          wireframeColor={wireframeColor}
-          opacity={opacity}
+          baseColor="#0A1628"
+          scanColor={wireframeColor}
+          rimColor={emissiveColor}
+          scanStrength={opacity * 0.95}
+          rimStrength={1.55}
           playbackRate={rightPlaybackRate}
           frameOffset={frameOffset}
           loop={loop}
           clipIndex={clipIndex}
-          position={[position[0] + halfSpan, position[1], position[2]]}
-          rotation={[rotation[0], rotation[1] - 0.28, rotation[2]]}
+          position={[position[0] + halfSpan, position[1], position[2] - diagDepthOffset]}
+          rotation={[rotation[0], rotation[1] - 0.42, rotation[2]]}
           highlights={[
             {
               zone: "core",
@@ -430,44 +557,48 @@ const WireframeHumanLoaded: React.FC<{
   }
 
   return (
-    <WireframeHumanInstance
+    <ScanlineHumanInstance
       fbx={fbx}
       targetHeight={targetHeight}
-      wireframeColor={wireframeColor}
-      opacity={opacity}
+      baseColor="#0B1626"
+      scanColor={wireframeColor}
+      rimColor={emissiveColor}
+      scanStrength={opacity * 0.92}
+      rimStrength={1.45}
       playbackRate={playbackRate}
       frameOffset={frameOffset}
       loop={loop}
       clipIndex={clipIndex}
       position={position}
-      rotation={rotation}
+      rotation={[rotation[0], rotation[1] - 0.25, rotation[2]]}
       highlights={highlights}
     />
   );
 };
 
 /**
- * Reusable glowing wireframe human figure powered by Mixamo .fbx animations
- * in `public/shared/models/humans/` (e.g. `squat.fbx`, `deadlift.fbx`, `walking.fbx`).
+ * Reusable technical blueprint scanline human figure powered by Mixamo .fbx animations
+ * (`public/shared/models/humans/`). Mount inside `<ThreeCanvas>` (or as a child of
+ * `<Product3DStage />`).
  *
- * Supports `compareMode="single"` (default) and `compareMode="split-compare"`
- * (two side-by-side cloned rigs: left at 0.75x with amber lower-back warning ring,
- * right at 1.0x with glowing cyan 360° core bracing ring).
+ * Supports:
+ * - `compareMode="single"` (default): single matte scanline mannequin with optional highlight rings
+ * - `compareMode="split-compare"`: two side-by-side 3/4-angled mannequins (left 0.75x + amber
+ *   lower-back warning ring, right 1.0x + glowing cyan 360° core bracing ring)
  *
- * Must be rendered inside a Remotion `<ThreeCanvas>`.
- * Animation playback and anatomical highlight rings are 100% deterministic
- * via `useCurrentFrame()` (zero `useFrame` clock drift).
+ * Fail-safe: returns `null` cleanly if the requested `.fbx` file has not been uploaded yet.
  */
 export const WireframeHuman: React.FC<WireframeHumanProps> = ({
   animation,
   compareMode = "single",
-  targetHeight = 2.5,
+  targetHeight = 2.15,
   wireframeColor = "#38BDF8",
-  opacity = 0.88,
+  emissiveColor = "#67E8F9",
+  opacity = 0.92,
   playbackRate = 1,
   leftPlaybackRate = 0.75,
   rightPlaybackRate = 1.0,
-  splitSpacing = 1.85,
+  splitSpacing = 1.18,
   frameOffset = 0,
   loop = true,
   clipIndex = 0,
@@ -487,6 +618,7 @@ export const WireframeHuman: React.FC<WireframeHumanProps> = ({
         compareMode={compareMode}
         targetHeight={targetHeight}
         wireframeColor={wireframeColor}
+        emissiveColor={emissiveColor}
         opacity={opacity}
         playbackRate={playbackRate}
         leftPlaybackRate={leftPlaybackRate}

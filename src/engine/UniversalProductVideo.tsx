@@ -284,11 +284,15 @@ const UniversalBeatScene: React.FC<{
         );
   const sceneOpacity = Math.min(enterOpacity, exitOpacity);
 
-  const headlineSpring = spring({
-    frame,
-    fps,
-    config: { damping: 18, stiffness: 185 },
-  });
+  // Beat 1 hook MUST be 100% visible at Frame 0 (0.00s) with zero fade-in delay.
+  const headlineProgress =
+    beatIndex === 0
+      ? 1
+      : spring({
+          frame,
+          fps,
+          config: { damping: 18, stiffness: 185 },
+        });
 
   // Resolve active wireframeHuman (per-beat override takes precedence over top-level config)
   const beatHuman = beat.wireframeHuman;
@@ -322,10 +326,10 @@ const UniversalBeatScene: React.FC<{
       : beat.compareLabels ?? null;
 
   const isHumanOnlyBeat = showHuman && !beat.asset;
-  const effectiveCamera =
-    showHuman && humanMode === "split-compare"
-      ? "split-compare"
-      : beat.cameraPreset;
+  const isHumanSplitCompare = showHuman && humanMode === "split-compare";
+  const effectiveCamera = isHumanSplitCompare
+    ? "split-compare"
+    : beat.cameraPreset;
 
   return (
     <AbsoluteFill style={{ opacity: sceneOpacity }}>
@@ -339,6 +343,7 @@ const UniversalBeatScene: React.FC<{
         compareModelPath={secondary.modelPath}
         compareCutoutPath={secondary.cutoutPath}
         cameraMotion={effectiveCamera}
+        humanCameraMode={showHuman ? humanMode : undefined}
         hideProductPlaceholder={isHumanOnlyBeat}
         showCalloutAccents={!showHuman && themePreset.showLeaderLines}
         slotLabel={(beat.asset ?? "REAL 1-TO-1 ASSET").toUpperCase()}
@@ -350,9 +355,11 @@ const UniversalBeatScene: React.FC<{
             frameOffset={humanOffsetFrames}
             leftPlaybackRate={activeHuman.leftPlaybackRate ?? 0.75}
             rightPlaybackRate={activeHuman.rightPlaybackRate ?? 1.0}
-            targetHeight={humanMode === "split-compare" ? 2.45 : 2.65}
+            splitSpacing={1.16}
+            targetHeight={isHumanSplitCompare ? 2.0 : 2.18}
             position={[0, -1.35, isHumanOnlyBeat ? 0 : -0.55]}
             wireframeColor={accentColor}
+            emissiveColor="#67E8F9"
             highlights={
               humanZone
                 ? [
@@ -372,7 +379,7 @@ const UniversalBeatScene: React.FC<{
       <SafeFrame
         padding={16}
         style={{
-          paddingBottom: 74,
+          paddingBottom: 64,
           justifyContent: "space-between",
           pointerEvents: "none",
         }}
@@ -383,10 +390,10 @@ const UniversalBeatScene: React.FC<{
             backgroundColor: themePreset.ui.surface,
             border: `1.5px solid ${themePreset.ui.border}`,
             borderRadius: 20,
-            padding: "24px 28px",
-            backdropFilter: "blur(10px)",
-            opacity: interpolate(headlineSpring, [0, 1], [0, 1]),
-            translate: `0px ${interpolate(headlineSpring, [0, 1], [22, 0])}px`,
+            padding: "22px 26px",
+            backdropFilter: "blur(12px)",
+            opacity: headlineProgress,
+            translate: `0px ${interpolate(headlineProgress, [0, 1], [22, 0])}px`,
           }}
         >
           <div
@@ -437,112 +444,193 @@ const UniversalBeatScene: React.FC<{
           ) : null}
         </div>
 
-        {/* Bottom Safe-Zone Callouts & Optional Split-Compare Pills */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          {splitLabels ? (
-            <div style={{ display: "flex", gap: 12 }}>
-              {splitLabels.map((lbl, idx) => {
-                const isWarningSide = idx === 0 && showHuman && humanMode === "split-compare";
-                return (
+        {/* Bottom Safe-Zone Pills: anchored cleanly below the lifters' feet inside bottom safe zone */}
+        {isHumanSplitCompare && splitLabels ? (
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "1fr 1fr",
+              gap: 12,
+            }}
+          >
+            {splitLabels.map((lbl, idx) => {
+              const isLeft = idx === 0;
+              const borderColor = isLeft ? "#F59E0B" : "#22D3EE";
+              const labelColor = isLeft ? "#FCD34D" : "#67E8F9";
+              const calloutText = beat.callouts?.[idx];
+              const chipDelay = 4 + idx * 6;
+              const chipProgress = interpolate(
+                frame,
+                [chipDelay, chipDelay + 10],
+                [0, 1],
+                {
+                  extrapolateLeft: "clamp",
+                  extrapolateRight: "clamp",
+                  easing: Easing.bezier(0.22, 1, 0.36, 1),
+                },
+              );
+
+              return (
+                <div
+                  key={`${lbl}-${idx}`}
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
+                  }}
+                >
+                  {/* Primary lifter label pill (dark frosted) */}
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 10,
+                      backgroundColor: "rgba(7, 13, 24, 0.88)",
+                      backdropFilter: "blur(14px)",
+                      color: labelColor,
+                      border: `2px solid ${borderColor}`,
+                      borderRadius: 14,
+                      padding: "11px 14px",
+                      fontFamily: mono.fontFamily,
+                      fontSize: 22,
+                      fontWeight: 700,
+                      letterSpacing: "0.08em",
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: 10,
+                        height: 10,
+                        borderRadius: 999,
+                        backgroundColor: borderColor,
+                        boxShadow: `0 0 10px ${borderColor}`,
+                        flexShrink: 0,
+                      }}
+                    />
+                    <span>{lbl}</span>
+                  </div>
+
+                  {/* Paired biomechanical callout pill directly underneath (dark frosted) */}
+                  {calloutText ? (
+                    <div
+                      style={{
+                        textAlign: "center",
+                        backgroundColor: "rgba(7, 13, 24, 0.84)",
+                        backdropFilter: "blur(12px)",
+                        color: isLeft ? "#FDE68A" : "#E0F2FE",
+                        border: `1.5px solid ${
+                          isLeft
+                            ? "rgba(245, 158, 11, 0.62)"
+                            : "rgba(34, 211, 238, 0.65)"
+                        }`,
+                        borderRadius: 999,
+                        padding: "9px 14px",
+                        fontFamily: mono.fontFamily,
+                        fontSize: 19,
+                        fontWeight: 700,
+                        letterSpacing: "0.04em",
+                        opacity: chipProgress,
+                        translate: `0px ${interpolate(chipProgress, [0, 1], [10, 0])}px`,
+                      }}
+                    >
+                      {calloutText}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {splitLabels ? (
+              <div style={{ display: "flex", gap: 12 }}>
+                {splitLabels.map((lbl, idx) => (
                   <div
                     key={`${lbl}-${idx}`}
                     style={{
                       flex: 1,
                       textAlign: "center",
                       backgroundColor:
-                        idx === 1
-                          ? accentColor
-                          : isWarningSide
-                            ? "rgba(245, 158, 11, 0.22)"
-                            : themePreset.ui.surface,
-                      color:
-                        idx === 1
-                          ? themePreset.ui.accentText
-                          : isWarningSide
-                            ? "#FCD34D"
-                            : themePreset.ui.textPrimary,
+                        idx === 1 ? "rgba(7, 13, 24, 0.88)" : "rgba(7, 13, 24, 0.84)",
+                      backdropFilter: "blur(12px)",
+                      color: idx === 1 ? accentColor : themePreset.ui.textPrimary,
                       border: `2px solid ${
-                        isWarningSide ? "#F59E0B" : idx === 1 ? accentColor : themePreset.ui.border
+                        idx === 1 ? accentColor : themePreset.ui.border
                       }`,
                       borderRadius: 14,
-                      padding: "12px 16px",
+                      padding: "11px 16px",
                       fontFamily: mono.fontFamily,
-                      fontSize: 22,
+                      fontSize: 21,
                       fontWeight: 700,
                       letterSpacing: "0.07em",
                     }}
                   >
                     {lbl}
                   </div>
-                );
-              })}
-            </div>
-          ) : null}
+                ))}
+              </div>
+            ) : null}
 
-          {beat.callouts && beat.callouts.length > 0 ? (
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                gap: 10,
-              }}
-            >
-              {beat.callouts.map((text, idx) => {
-                const chipDelay = 14 + idx * 10;
-                const chipProgress = interpolate(
-                  frame,
-                  [chipDelay, chipDelay + 14],
-                  [0, 1],
-                  {
-                    extrapolateLeft: "clamp",
-                    extrapolateRight: "clamp",
-                    easing: Easing.bezier(0.22, 1, 0.36, 1),
-                  },
-                );
-                const isLastCta =
-                  beatIndex === config.beats.length - 1 &&
-                  idx === beat.callouts!.length - 1;
-                const isAmberWarning =
-                  showHuman && humanMode === "split-compare" && idx === 0;
+            {beat.callouts && beat.callouts.length > 0 ? (
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: 10,
+                }}
+              >
+                {beat.callouts.map((text, idx) => {
+                  const chipDelay = beatIndex === 0 ? 0 : 10 + idx * 8;
+                  const chipProgress =
+                    beatIndex === 0
+                      ? 1
+                      : interpolate(
+                          frame,
+                          [chipDelay, chipDelay + 12],
+                          [0, 1],
+                          {
+                            extrapolateLeft: "clamp",
+                            extrapolateRight: "clamp",
+                            easing: Easing.bezier(0.22, 1, 0.36, 1),
+                          },
+                        );
+                  const isLastCta =
+                    beatIndex === config.beats.length - 1 &&
+                    idx === beat.callouts!.length - 1;
 
-                return (
-                  <div
-                    key={`${text}-${idx}`}
-                    style={{
-                      backgroundColor: isLastCta
-                        ? accentColor
-                        : isAmberWarning
-                          ? "rgba(245, 158, 11, 0.18)"
-                          : themePreset.ui.surface,
-                      color: isLastCta
-                        ? themePreset.ui.accentText
-                        : isAmberWarning
-                          ? "#FCD34D"
-                          : themePreset.ui.textPrimary,
-                      border: `1.5px solid ${
-                        isLastCta
+                  return (
+                    <div
+                      key={`${text}-${idx}`}
+                      style={{
+                        backgroundColor: isLastCta
                           ? accentColor
-                          : isAmberWarning
-                            ? "#F59E0B"
-                            : themePreset.ui.border
-                      }`,
-                      borderRadius: 999,
-                      padding: "12px 22px",
-                      fontFamily: isLastCta ? sans.fontFamily : mono.fontFamily,
-                      fontSize: isLastCta ? 25 : 21,
-                      fontWeight: isLastCta ? 800 : 700,
-                      letterSpacing: isLastCta ? "-0.01em" : "0.04em",
-                      opacity: chipProgress,
-                      translate: `0px ${interpolate(chipProgress, [0, 1], [14, 0])}px`,
-                    }}
-                  >
-                    {text}
-                  </div>
-                );
-              })}
-            </div>
-          ) : null}
-        </div>
+                          : "rgba(7, 13, 24, 0.84)",
+                        backdropFilter: "blur(12px)",
+                        color: isLastCta
+                          ? themePreset.ui.accentText
+                          : themePreset.ui.textPrimary,
+                        border: `1.5px solid ${
+                          isLastCta ? accentColor : themePreset.ui.border
+                        }`,
+                        borderRadius: 999,
+                        padding: "11px 22px",
+                        fontFamily: isLastCta ? sans.fontFamily : mono.fontFamily,
+                        fontSize: isLastCta ? 25 : 21,
+                        fontWeight: isLastCta ? 800 : 700,
+                        letterSpacing: isLastCta ? "-0.01em" : "0.04em",
+                        opacity: chipProgress,
+                        translate: `0px ${interpolate(chipProgress, [0, 1], [14, 0])}px`,
+                      }}
+                    >
+                      {text}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+        )}
       </SafeFrame>
     </AbsoluteFill>
   );

@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /**
  * Automated Photo-to-3D (.glb) generator powered by Hugging Face Space
- * `microsoft/TRELLIS.2` following the official Spaces `agents.md` contract:
- *   https://huggingface.co/spaces/microsoft/TRELLIS.2/agents.md
+ * `microsoft/TRELLIS.2` using `@gradio/client` with a single stateful session.
  *
- * Uses Node 22 native fetch + FormData (zero external client dependency) and
- * sends `X-HF-Authorization: Bearer $HF_TOKEN` on every request so ZeroGPU
- * quota is billed to your Hugging Face account without exposing the token to
- * Space code.
+ * Executes the full TRELLIS.2 Gradio pipeline inside ONE persistent session
+ * (preserving `gr.State()` + `req.session_hash` across steps):
+ *   1. /start_session          (initializes server-side session directory, if exposed)
+ *   2. /preprocess_image       (auto-crops & normalizes foreground alpha, if exposed)
+ *   3. /image_to_3d or /start_generation (generates 3D shape+material latents into gr.State)
+ *   4. /extract_glb or /generate_glb     (decodes & exports textured PBR .glb)
  *
  * Usage:
  *   HF_TOKEN=hf_xxx node scripts/image-to-3d.mjs --slug atlas-lever-belt
@@ -15,11 +16,14 @@
  *
  * Options:
  *   --slug <product-slug>   Project slug under public/projects/ (required)
- *   --image <filename>      Image filename inside public/projects/<slug>/product/
+ *   --image <filename>      Image filename inside public/projects/<slug>/product/ or raw/
  *                           (optional; defaults to primary clean product PNG)
  *   --output <name.glb>     Optional output filename inside models/ (default: <base-name>.glb)
- *   --space-url <url>       Override Space base URL (default: https://microsoft-trellis-2.hf.space)
+ *   --space <id-or-url>     Override HF Space ID or URL (default: microsoft/TRELLIS.2)
+ *   --space-url <url>       Alias for --space
  *   --seed <number>         Optional deterministic seed (default: 0)
+ *   --resolution <val>      Optional resolution override ("512" | "1024" | "1536")
+ *   --no-clean              Skip local scripts/clean-image.mjs preprocessing
  *   --dry-run               Validate token & paths without calling TRELLIS.2
  */
 
@@ -27,7 +31,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { cleanProductImage } from "./clean-image.mjs";
 
-const DEFAULT_SPACE_URL = "https://microsoft-trellis-2.hf.space";
+const DEFAULT_SPACE = "microsoft/TRELLIS.2";
 const IMAGE_EXTENSIONS = new Set([".png", ".webp", ".jpg", ".jpeg"]);
 
 function parseArgs(argv) {
@@ -35,8 +39,9 @@ function parseArgs(argv) {
     slug: "",
     image: "",
     output: "",
-    spaceUrl: process.env.TRELLIS_SPACE_URL || DEFAULT_SPACE_URL,
+    space: process.env.TRELLIS_SPACE_URL || DEFAULT_SPACE,
     seed: 0,
+    resolution: "",
     dryRun: false,
     noClean: false,
   };
@@ -46,13 +51,15 @@ function parseArgs(argv) {
     if (token === "--slug") args.slug = (argv[++i] ?? "").trim();
     else if (token === "--image") args.image = (argv[++i] ?? "").trim();
     else if (token === "--output") args.output = (argv[++i] ?? "").trim();
-    else if (token === "--space-url") args.spaceUrl = (argv[++i] ?? "").trim();
-    else if (token === "--seed") args.seed = Number(argv[++i] ?? "0");
+    else if (token === "--space" || token === "--space-url") {
+      args.space = (argv[++i] ?? "").trim();
+    } else if (token === "--seed") args.seed = Number(argv[++i] ?? "0");
+    else if (token === "--resolution") args.resolution = (argv[++i] ?? "").trim();
     else if (token === "--dry-run") args.dryRun = true;
     else if (token === "--no-clean") args.noClean = true;
     else if (token === "--help" || token === "-h") {
       console.log(
-        "Usage: HF_TOKEN=hf_xxx node scripts/image-to-3d.mjs --slug <slug> [--image <filename>] [--output <name.glb>] [--seed <n>] [--no-clean] [--dry-run]",
+        "Usage: HF_TOKEN=hf_xxx node scripts/image-to-3d.mjs --slug <slug> [--image <filename>] [--output <name.glb>] [--seed <n>] [--resolution 1024] [--no-clean] [--dry-run]",
       );
       process.exit(0);
     } else {
@@ -106,7 +113,7 @@ function resolveInputImage(slug, requestedImage) {
     );
   }
 
-  const dirsToScan = [productDir, rawDir];
+  const dirsToScan = [cleanDir, productDir, rawDir];
   for (const dir of dirsToScan) {
     if (!fs.existsSync(dir)) continue;
     const candidates = fs
@@ -120,7 +127,7 @@ function resolveInputImage(slug, requestedImage) {
       const lower = filename.toLowerCase();
       let s = 0;
       if (lower.endsWith(".png")) s += 20;
-      if (/(duo|bag|closeup|detail|box|pack)/.test(lower)) s -= 10;
+      if (/(duo|bag|closeup|detail|box|pack|listing)/.test(lower)) s -= 10;
       return s;
     };
     candidates.sort((a, b) => score(b) - score(a) || a.localeCompare(b));
@@ -128,234 +135,135 @@ function resolveInputImage(slug, requestedImage) {
   }
 
   throw new Error(
-    `No product image (.png/.webp/.jpg) found in ${productDir} or ${rawDir}. Upload a product photo into public/inbox/ first.`,
+    `No product image (.png/.webp/.jpg) found in ${cleanDir}, ${productDir}, or ${rawDir}. Upload a product photo into public/inbox/ first.`,
   );
 }
 
-function guessMimeType(filePath) {
-  const ext = path.extname(filePath).toLowerCase();
-  if (ext === ".png") return "image/png";
-  if (ext === ".webp") return "image/webp";
-  return "image/jpeg";
-}
-
-function authHeaders(token, extra = {}) {
-  return {
-    "X-HF-Authorization": `Bearer ${token}`,
-    ...extra,
-  };
-}
-
-async function fetchGradioInfo(spaceUrl, token) {
-  const url = `${spaceUrl}/gradio_api/info`;
-  console.log(`→ Fetching TRELLIS.2 API schema: ${url}`);
-  const res = await fetch(url, { headers: authHeaders(token) });
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(
-      `Failed to fetch /gradio_api/info (${res.status} ${res.statusText}): ${text.slice(0, 300)}`,
-    );
+function serializeError(err) {
+  if (!err) return String(err);
+  if (typeof err === "string") return err;
+  const out = {};
+  for (const key of Object.getOwnPropertyNames(err)) {
+    const val = err[key];
+    if (typeof val !== "function") {
+      out[key] = val;
+    }
   }
-  return res.json();
-}
-
-async function uploadImageToSpace(spaceUrl, token, imagePath) {
-  const url = `${spaceUrl}/gradio_api/upload`;
-  const fileName = path.basename(imagePath);
-  const buffer = fs.readFileSync(imagePath);
-  const form = new FormData();
-  form.append(
-    "files",
-    new Blob([buffer], { type: guessMimeType(imagePath) }),
-    fileName,
-  );
-
-  console.log(`→ Uploading ${imagePath} (${(buffer.length / 1024).toFixed(1)} KB) to ${url}`);
-  const res = await fetch(url, {
-    method: "POST",
-    headers: authHeaders(token),
-    body: form,
-  });
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(
-      `Failed to upload image (${res.status} ${res.statusText}): ${text.slice(0, 300)}`,
-    );
+  for (const [key, val] of Object.entries(err)) {
+    if (typeof val !== "function" && !(key in out)) {
+      out[key] = val;
+    }
   }
-
-  const uploaded = await res.json();
-  if (!Array.isArray(uploaded) || typeof uploaded[0] !== "string") {
-    throw new Error(
-      `Unexpected /gradio_api/upload response: ${JSON.stringify(uploaded)}`,
-    );
+  try {
+    return JSON.stringify(out, null, 2);
+  } catch {
+    return String(err?.message ?? err);
   }
-
-  return {
-    path: uploaded[0],
-    meta: { _type: "gradio.FileData" },
-    orig_name: fileName,
-  };
 }
 
 function isImageParameter(param) {
-  const comp = String(param.component ?? "").toLowerCase();
-  const label = String(param.label ?? "").toLowerCase();
-  const name = String(param.parameter_name ?? "").toLowerCase();
+  const comp = String(param?.component ?? "").toLowerCase();
+  const label = String(param?.label ?? "").toLowerCase();
+  const name = String(param?.parameter_name ?? "").toLowerCase();
   return (
     comp === "image" ||
     comp === "imageeditor" ||
     label.includes("image") ||
     name === "image" ||
+    name === "input" ||
     name === "input_image" ||
     name === "image_prompt"
   );
 }
 
-function buildNamedAndPositionalInputs(endpointDef, fileData, seed) {
-  const params = Array.isArray(endpointDef.parameters)
+function findEndpoint(namedEndpoints, candidates) {
+  const keys = Object.keys(namedEndpoints ?? {});
+  for (const name of candidates) {
+    if (namedEndpoints[name]) return name;
+    const alt = name.startsWith("/") ? name.slice(1) : `/${name}`;
+    if (namedEndpoints[alt]) return alt;
+  }
+  // Case-insensitive substring fallback
+  for (const name of candidates) {
+    const needle = name.replace(/^\/+/, "").toLowerCase();
+    const found = keys.find((k) => k.replace(/^\/+/, "").toLowerCase() === needle);
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
+ * Builds a Gradio payload matching the live endpoint's `view_api()` parameters.
+ * Uses parameter defaults for every unspecified control and injects our image/seed/resolution.
+ */
+function buildEndpointPayload(endpointDef, { imageRef, seed, resolution }) {
+  const params = Array.isArray(endpointDef?.parameters)
     ? endpointDef.parameters
     : [];
+
+  if (params.length === 0) {
+    return [];
+  }
+
   const named = {};
   const positional = [];
   let attachedImage = false;
+  let allHaveNames = true;
 
   for (const param of params) {
     const key = param.parameter_name;
     let value = param.parameter_has_default ? param.parameter_default : null;
 
-    if (!attachedImage && isImageParameter(param)) {
-      value = fileData;
+    if (!attachedImage && imageRef && isImageParameter(param)) {
+      value = imageRef;
       attachedImage = true;
     } else if (key === "seed" && Number.isFinite(seed)) {
       value = seed;
     } else if (key === "randomize_seed") {
       value = false;
+    } else if (key === "resolution" && resolution) {
+      value = resolution;
     }
 
     if (key) {
       named[key] = value;
+    } else {
+      allHaveNames = false;
     }
     positional.push(value);
   }
 
-  return { named, positional, attachedImage };
+  return allHaveNames ? named : positional;
 }
 
-async function callAndPollEndpoint({
-  spaceUrl,
-  token,
-  endpointName,
-  namedPayload,
-  positionalPayload,
-}) {
-  const cleanName = endpointName.replace(/^\/+/, "");
-  const v2Url = `${spaceUrl}/gradio_api/call/v2/${cleanName}`;
-
-  console.log(`→ Calling endpoint /${cleanName} via agents.md v2 API...`);
-  let callRes = await fetch(v2Url, {
-    method: "POST",
-    headers: authHeaders(token, { "Content-Type": "application/json" }),
-    body: JSON.stringify(namedPayload),
-  });
-
-  // Fallback to Gradio v1 positional call endpoint if the Space doesn't accept v2 named JSON
-  if (!callRes.ok && (callRes.status === 404 || callRes.status === 405 || callRes.status === 422)) {
-    const v1Url = `${spaceUrl}/gradio_api/call/${cleanName}`;
-    console.log(`  ↳ v2 returned ${callRes.status}; retrying via ${v1Url}`);
-    callRes = await fetch(v1Url, {
-      method: "POST",
-      headers: authHeaders(token, { "Content-Type": "application/json" }),
-      body: JSON.stringify({ data: positionalPayload }),
-    });
-  }
-
-  if (!callRes.ok) {
-    const errText = await callRes.text().catch(() => "");
-    throw new Error(
-      `Failed to enqueue /${cleanName} (${callRes.status} ${callRes.statusText}): ${errText.slice(0, 400)}`,
-    );
-  }
-
-  const callJson = await callRes.json();
-  const eventId = callJson?.event_id;
-  if (!eventId) {
-    throw new Error(
-      `Missing event_id from /${cleanName} response: ${JSON.stringify(callJson)}`,
-    );
-  }
-
-  const pollUrl = `${spaceUrl}/gradio_api/call/${cleanName}/${eventId}`;
-  console.log(`→ Streaming SSE result from ${pollUrl} (ZeroGPU may take 30–180s)...`);
-
-  const sseRes = await fetch(pollUrl, {
-    headers: authHeaders(token, { Accept: "text/event-stream" }),
-  });
-
-  if (!sseRes.ok || !sseRes.body) {
-    const errText = await sseRes.text().catch(() => "");
-    throw new Error(
-      `Failed to poll /${cleanName}/${eventId} (${sseRes.status}): ${errText.slice(0, 400)}`,
-    );
-  }
-
-  const reader = sseRes.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let currentEvent = "";
-  let completeData = null;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-
-    const lines = buffer.split(/\r?\n/);
-    buffer = lines.pop() ?? "";
-
-    for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line) continue;
-
-      if (line.startsWith("event:")) {
-        currentEvent = line.slice("event:".length).trim();
-      } else if (line.startsWith("data:")) {
-        const payload = line.slice("data:".length).trim();
-        if (currentEvent === "error") {
-          throw new Error(`TRELLIS.2 /${cleanName} failed: ${payload}`);
-        }
-        if (currentEvent === "complete") {
-          completeData = JSON.parse(payload);
-        } else if (currentEvent === "generating") {
-          process.stdout.write(".");
-        }
+function findImageOutputReference(data) {
+  if (!data) return null;
+  const list = Array.isArray(data) ? data : [data];
+  for (const item of list) {
+    if (!item) continue;
+    if (typeof item === "object") {
+      if (typeof item.url === "string" || typeof item.path === "string") {
+        return item;
       }
     }
   }
-
-  if (completeData === null) {
-    throw new Error(
-      `SSE stream for /${cleanName} ended without an 'event: complete' payload.`,
-    );
-  }
-  console.log(`\n✓ Endpoint /${cleanName} completed.`);
-  return completeData;
+  return null;
 }
 
-function findGlbReference(value, spaceUrl) {
+function findGlbReference(value, spaceOrigin) {
   if (!value) return null;
 
   if (typeof value === "string") {
     if (/\.glb(\?.*)?$/i.test(value)) {
       if (/^https?:\/\//i.test(value)) return value;
-      return `${spaceUrl}/gradio_api/file=${value}`;
+      return `${spaceOrigin}/gradio_api/file=${value}`;
     }
     return null;
   }
 
   if (Array.isArray(value)) {
     for (const item of value) {
-      const found = findGlbReference(item, spaceUrl);
+      const found = findGlbReference(item, spaceOrigin);
       if (found) return found;
     }
     return null;
@@ -368,10 +276,10 @@ function findGlbReference(value, spaceUrl) {
     if (typeof value.path === "string" && /\.glb(\?.*)?$/i.test(value.path)) {
       return /^https?:\/\//i.test(value.path)
         ? value.path
-        : `${spaceUrl}/gradio_api/file=${value.path}`;
+        : `${spaceOrigin}/gradio_api/file=${value.path}`;
     }
     for (const v of Object.values(value)) {
-      const found = findGlbReference(v, spaceUrl);
+      const found = findGlbReference(v, spaceOrigin);
       if (found) return found;
     }
   }
@@ -379,48 +287,38 @@ function findGlbReference(value, spaceUrl) {
   return null;
 }
 
-function selectPrimaryEndpoint(namedEndpoints) {
-  const entries = Object.entries(namedEndpoints ?? {});
-  if (entries.length === 0) {
-    throw new Error("No named_endpoints found in /gradio_api/info.");
-  }
+async function runGradioStep(client, endpointName, payload, stepLabel) {
+  const summary = Array.isArray(payload)
+    ? `[${payload.length} positional args]`
+    : `{ ${Object.keys(payload).join(", ")} }`;
+  console.log(`\n→ [Step] ${stepLabel}: ${endpointName} ${summary}`);
 
-  // Prefer single-shot GLB generation endpoints first, then image_to_3d, then any endpoint accepting an image & returning a 3D model/file.
-  const priorityNames = [
-    "/generate_glb",
-    "/image_to_glb",
-    "/image_to_3d",
-    "/generate",
-    "/run",
-    "/predict",
-  ];
-
-  for (const name of priorityNames) {
-    if (namedEndpoints[name]) {
-      return [name, namedEndpoints[name]];
-    }
-  }
-
-  const imageToModel = entries.find(([, def]) => {
-    const hasImg = (def.parameters ?? []).some(isImageParameter);
-    const hasFileOut = (def.returns ?? []).some((r) =>
-      /model3d|file|download/i.test(String(r.component ?? "")),
+  try {
+    const result = await client.predict(endpointName, payload);
+    const dataCount = Array.isArray(result?.data) ? result.data.length : 0;
+    console.log(`✓ ${endpointName} succeeded (${dataCount} output item(s)).`);
+    return result;
+  } catch (err) {
+    console.error(`✖ Gradio step ${endpointName} (${stepLabel}) FAILED!`);
+    console.error("Exact Gradio error payload:");
+    console.error(serializeError(err));
+    throw new Error(
+      `TRELLIS.2 step ${endpointName} (${stepLabel}) failed: ${err?.message ?? serializeError(err)}`,
     );
-    return hasImg && hasFileOut;
-  });
-  if (imageToModel) return imageToModel;
-
-  const anyImage = entries.find(([, def]) =>
-    (def.parameters ?? []).some(isImageParameter),
-  );
-  if (anyImage) return anyImage;
-
-  return entries[0];
+  }
 }
 
 async function downloadGlb(glbUrl, token, outPath) {
-  console.log(`→ Downloading GLB from ${glbUrl}`);
-  const res = await fetch(glbUrl, { headers: authHeaders(token) });
+  console.log(`\n→ Downloading GLB from ${glbUrl}`);
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    "X-HF-Authorization": `Bearer ${token}`,
+  };
+  let res = await fetch(glbUrl, { headers });
+  // Retry without Authorization header if signed CDN URL rejects Bearer headers
+  if (!res.ok && (res.status === 400 || res.status === 401 || res.status === 403)) {
+    res = await fetch(glbUrl);
+  }
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(
@@ -446,103 +344,196 @@ async function downloadGlb(glbUrl, token, outPath) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const token = requireHfToken();
-  const spaceUrl = args.spaceUrl.replace(/\/+$/, "");
 
-  const rawImagePath = resolveInputImage(args.slug, args.image);
-  const baseName = path.basename(rawImagePath, path.extname(rawImagePath));
-  const outputFileName = args.output
+  const rawInputImagePath = resolveInputImage(args.slug, args.image);
+  const baseName = path.basename(
+    rawInputImagePath,
+    path.extname(rawInputImagePath),
+  );
+  const outName = args.output
     ? args.output.endsWith(".glb")
       ? args.output
       : `${args.output}.glb`
     : `${baseName}.glb`;
-  const outputPath = path.join(
-    "public",
-    "projects",
-    args.slug,
-    "models",
-    outputFileName,
-  );
+  const outPath = path.join("public", "projects", args.slug, "models", outName);
 
-  console.log("=== TRELLIS.2 Photo-to-3D Pipeline ===");
-  console.log(`  Product slug : ${args.slug}`);
-  console.log(`  Source image : ${rawImagePath}`);
-  console.log(`  Output model : ${outputPath}`);
-  console.log(`  Space URL    : ${spaceUrl}`);
+  console.log(`TRELLIS.2 1-to-1 Photo-to-3D Pipeline (@gradio/client)`);
+  console.log(`  Project slug : ${args.slug}`);
+  console.log(`  Source image : ${rawInputImagePath}`);
+  console.log(`  Target GLB   : ${outPath}`);
+  console.log(`  Space target : ${args.space}`);
+
+  let inputImagePath = rawInputImagePath;
+  const alreadyClean = rawInputImagePath.includes(
+    `${path.sep}product${path.sep}clean${path.sep}`,
+  );
+  if (!args.noClean && !args.dryRun && !alreadyClean) {
+    console.log(
+      `\n→ Auto-cleaning product image via scripts/clean-image.mjs before 3D scan...`,
+    );
+    const cleaned = await cleanProductImage({
+      slug: args.slug,
+      inputPath: rawInputImagePath,
+    });
+    inputImagePath = cleaned.outputPath;
+    console.log(`  Cleaned input: ${inputImagePath} (${cleaned.method})`);
+  }
 
   if (args.dryRun) {
-    console.log("✓ Dry-run passed (HF_TOKEN present, input image resolved).");
+    console.log("✓ Dry-run passed: HF_TOKEN present and image path resolved.");
     return;
   }
 
-  let uploadSourcePath = rawImagePath;
-  const alreadyClean = rawImagePath
-    .split(path.sep)
-    .join("/")
-    .includes("/product/clean/");
-  if (!args.noClean && !alreadyClean) {
-    const cleaned = await cleanProductImage({
-      inputPath: rawImagePath,
-      slug: args.slug,
-    });
-    uploadSourcePath = cleaned.outputPath;
-    console.log(`  Clean cutout : ${uploadSourcePath} (${cleaned.mode})`);
-  }
-
-  const info = await fetchGradioInfo(spaceUrl, token);
-  const namedEndpoints = info?.named_endpoints ?? {};
-  console.log(
-    `  Endpoints    : ${Object.keys(namedEndpoints).join(", ") || "(none)"}`,
-  );
-
-  const fileData = await uploadImageToSpace(spaceUrl, token, uploadSourcePath);
-  const [primaryName, primaryDef] = selectPrimaryEndpoint(namedEndpoints);
-  const { named, positional } = buildNamedAndPositionalInputs(
-    primaryDef,
-    fileData,
-    args.seed,
-  );
-
-  const primaryResult = await callAndPollEndpoint({
-    spaceUrl,
-    token,
-    endpointName: primaryName,
-    namedPayload: named,
-    positionalPayload: positional,
-  });
-
-  let glbUrl = findGlbReference(primaryResult, spaceUrl);
-
-  // Support 2-step TRELLIS.2 Spaces (image_to_3d -> extract_glb) if GLB wasn't directly returned
-  if (!glbUrl && namedEndpoints["/extract_glb"]) {
-    console.log("→ Primary step returned preview/state; invoking /extract_glb...");
-    const extractDef = namedEndpoints["/extract_glb"];
-    const extractNamed = {};
-    const extractPositional = [];
-    for (const p of extractDef.parameters ?? []) {
-      const val = p.parameter_has_default ? p.parameter_default : null;
-      if (p.parameter_name) extractNamed[p.parameter_name] = val;
-      extractPositional.push(val);
-    }
-    const extractResult = await callAndPollEndpoint({
-      spaceUrl,
-      token,
-      endpointName: "/extract_glb",
-      namedPayload: extractNamed,
-      positionalPayload: extractPositional,
-    });
-    glbUrl = findGlbReference(extractResult, spaceUrl);
-  }
-
-  if (!glbUrl) {
+  let Client;
+  let handle_file;
+  try {
+    const gradio = await import("@gradio/client");
+    Client = gradio.Client;
+    handle_file = gradio.handle_file;
+  } catch (err) {
     throw new Error(
-      `TRELLIS.2 completed but no .glb URL was found in output: ${JSON.stringify(primaryResult).slice(0, 500)}`,
+      `Failed to import @gradio/client. Run \`npm install\` first. (${err?.message ?? err})`,
     );
   }
 
-  await downloadGlb(glbUrl, token, outputPath);
+  console.log(`\n→ Connecting to ${args.space} via @gradio/client...`);
+  const client = await Client.connect(args.space, {
+    token,
+    hf_token: token,
+  });
+
+  const apiInfo = await client.view_api();
+  const namedEndpoints = apiInfo?.named_endpoints ?? {};
+  const endpointNames = Object.keys(namedEndpoints);
+  console.log(
+    `✓ Connected! Session hash: ${client.session_hash ?? "(managed)"}`,
+  );
+  console.log(`✓ Exposed endpoints: ${endpointNames.join(", ") || "(none)"}`);
+
+  const spaceOrigin =
+    client.config?.root?.replace(/\/+$/, "") ||
+    (args.space.startsWith("http")
+      ? args.space.replace(/\/+$/, "")
+      : "https://microsoft-trellis-2.hf.space");
+
+  // Step 1: /start_session (creates req.session_hash user_dir on the Space)
+  const startSessionEp = findEndpoint(namedEndpoints, ["/start_session"]);
+  if (startSessionEp) {
+    const payload = buildEndpointPayload(namedEndpoints[startSessionEp], {
+      seed: args.seed,
+      resolution: args.resolution,
+    });
+    await runGradioStep(client, startSessionEp, payload, "Initialize session");
+  } else {
+    console.log("  (No /start_session endpoint exposed; proceeding directly.)");
+  }
+
+  // Upload/wrap local cleaned PNG for Gradio
+  const absoluteImagePath = path.resolve(inputImagePath);
+  const rawFileRef = handle_file(absoluteImagePath);
+  let activeImageRef = rawFileRef;
+
+  // Step 2: /preprocess_image (normalizes & crops alpha foreground)
+  const preprocessEp = findEndpoint(namedEndpoints, [
+    "/preprocess_image",
+    "/preprocess",
+  ]);
+  if (preprocessEp) {
+    const payload = buildEndpointPayload(namedEndpoints[preprocessEp], {
+      imageRef: rawFileRef,
+      seed: args.seed,
+      resolution: args.resolution,
+    });
+    const prepRes = await runGradioStep(
+      client,
+      preprocessEp,
+      payload,
+      "Preprocess image",
+    );
+    const processedImg = findImageOutputReference(prepRes?.data);
+    if (processedImg) {
+      activeImageRef = processedImg;
+      console.log(
+        `  ↳ Using preprocessed image from Space: ${processedImg.path ?? processedImg.url}`,
+      );
+    }
+  } else {
+    console.log(
+      "  (No /preprocess_image endpoint exposed; using local cleaned PNG directly.)",
+    );
+  }
+
+  // Step 3: /image_to_3d or /start_generation (generates 3D shape+material latents into gr.State)
+  const generateEp = findEndpoint(namedEndpoints, [
+    "/image_to_3d",
+    "/start_generation",
+    "/generate_3d",
+    "/generate",
+    "/run",
+  ]);
+
+  let glbUrl = null;
+  if (generateEp) {
+    const genPayload = buildEndpointPayload(namedEndpoints[generateEp], {
+      imageRef: activeImageRef,
+      seed: args.seed,
+      resolution: args.resolution,
+    });
+    const genRes = await runGradioStep(
+      client,
+      generateEp,
+      genPayload,
+      "Generate 3D latents (ZeroGPU)",
+    );
+    glbUrl = findGlbReference(genRes?.data, spaceOrigin);
+  } else {
+    console.log(
+      "  (No separate /image_to_3d or /start_generation endpoint found; checking direct GLB endpoint.)",
+    );
+  }
+
+  // Step 4: /extract_glb or /generate_glb (extracts textured .glb from the SAME session's gr.State)
+  if (!glbUrl) {
+    const extractEp = findEndpoint(namedEndpoints, [
+      "/extract_glb",
+      "/generate_glb",
+      "/extract_glb_api",
+      "/export_glb",
+      "/image_to_glb",
+    ]);
+    if (!extractEp) {
+      throw new Error(
+        `Could not find a GLB export endpoint in [${endpointNames.join(", ")}].`,
+      );
+    }
+
+    const extractPayload = buildEndpointPayload(namedEndpoints[extractEp], {
+      imageRef: activeImageRef,
+      seed: args.seed,
+      resolution: args.resolution,
+    });
+    const extractRes = await runGradioStep(
+      client,
+      extractEp,
+      extractPayload,
+      "Extract textured PBR GLB",
+    );
+    glbUrl = findGlbReference(extractRes?.data, spaceOrigin);
+
+    if (!glbUrl) {
+      throw new Error(
+        `TRELLIS.2 ${extractEp} completed but no .glb reference was found in output: ${JSON.stringify(extractRes?.data).slice(0, 600)}`,
+      );
+    }
+  }
+
+  await downloadGlb(glbUrl, token, outPath);
+  console.log(
+    "\nNext step: Run `render-trial.yml` (`render_mode: audit-sheet`) to verify 1-to-1 accuracy on iPhone before rendering full MP4.",
+  );
 }
 
 main().catch((err) => {
-  console.error(`\n✗ image-to-3d failed: ${err instanceof Error ? err.message : String(err)}`);
+  console.error(`\n✖ TRELLIS.2 generation failed: ${err?.message ?? err}`);
   process.exit(1);
 });
