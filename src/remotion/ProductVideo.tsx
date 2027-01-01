@@ -91,6 +91,7 @@ const SlideView: React.FC<{
           imageUrl={imageUrl}
           cutoutUrl={cutoutUrl}
           depthMapUrl={depthMapUrl}
+          modelUrl={slide.model_glb ? assetMap[slide.model_glb] : undefined}
         />
       </AbsoluteFill>
     );

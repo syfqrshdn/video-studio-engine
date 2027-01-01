@@ -252,6 +252,8 @@ def generate_depth_maps_for_project(
         split_cfg = slide.get("split_comparison")
         if isinstance(split_cfg, dict) and split_cfg.get("enabled", True):
             continue
+        if str(slide.get("model_glb") or "").strip():
+            continue
         img_rel = str(slide.get("image") or "").strip()
         if not img_rel:
             continue

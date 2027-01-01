@@ -260,6 +260,19 @@ export const Stage3DSplitComparisonSchema = z
   .strict();
 export type Stage3DSplitComparison = z.infer<typeof Stage3DSplitComparisonSchema>;
 
+export const Stage3DModelConfigSchema = z
+  .object({
+    scale: z.number().min(0.05).max(10).optional(),
+    position: Vec3Schema.optional(),
+    rotation_deg: Vec3Schema.optional(),
+    turntable_deg: z.number().min(-1440).max(1440).optional(),
+    explode_strength: z.number().min(0).max(3).optional(),
+    float_amp: z.number().min(0).max(1).optional(),
+    env_intensity: z.number().min(0).max(5).optional(),
+  })
+  .strict();
+export type Stage3DModelConfig = z.infer<typeof Stage3DModelConfigSchema>;
+
 export const NormalizedCropSchema = z
   .tuple([
     z.number().min(0).max(1),
@@ -539,6 +552,8 @@ const BaseSlideSchema = z
     highlight_zones: z.array(HighlightZoneItemSchema).max(16).optional(),
     props: z.array(Stage3DPropSchema).max(12).optional(),
     split_comparison: Stage3DSplitComparisonSchema.optional(),
+    model_glb: z.string().optional(),
+    model_config: Stage3DModelConfigSchema.optional(),
     // Optional 2D SVG anatomical biomechanics rig config (used when layout === "biomechanics_2d")
     biomechanics_config: Biomechanics2DConfigSchema.optional(),
     // Optional 2.5D macro detail inspection cards (used when layout === "macro_inspect")
@@ -566,9 +581,11 @@ const BaseSlideSchema = z
       });
     }
 
+    const hasModelGlb = Boolean(slide.model_glb?.trim());
     const allowsImageless3D =
       isStage3D &&
-      (Boolean(slide.split_comparison?.enabled) ||
+      (hasModelGlb ||
+        Boolean(slide.split_comparison?.enabled) ||
         (slide.avatar !== undefined && slide.avatar !== "none"));
     const allowsImageless =
       allowsImageless3D || isBiomechanics2D || isMacroInspect || isOutro;
@@ -578,7 +595,7 @@ const BaseSlideSchema = z
         code: z.ZodIssueCode.custom,
         path: ["image"],
         message:
-          "image path is required unless layout is biomechanics_2d, macro_inspect, outro, or stage_3d with an avatar or split_comparison",
+          "image path is required unless layout is biomechanics_2d, macro_inspect, outro, or stage_3d with model_glb, an avatar, or split_comparison",
       });
     }
   });
@@ -622,6 +639,13 @@ function normalizeSlideInput(raw: unknown): unknown {
     normalized.depth_strength = obj.depth_strength ?? DEFAULT_STAGE_3D_DEPTH_STRENGTH;
     normalized.avatar = obj.avatar ?? DEFAULT_STAGE_3D_AVATAR;
     normalized.avatar_position = obj.avatar_position ?? DEFAULT_STAGE_3D_AVATAR_POSITION;
+    if (
+      obj.depth_layer === undefined &&
+      typeof obj.model_glb === "string" &&
+      obj.model_glb.trim().length > 0
+    ) {
+      normalized.depth_layer = false;
+    }
   } else if (isBiomechanics2D || isMacroInspect) {
     normalized.image = typeof obj.image === "string" ? obj.image : "";
     if (obj.depth_layer === undefined) {
@@ -837,6 +861,7 @@ export function projectNeedsCutouts(project: ProjectConfig): boolean {
     (s) =>
       !isBiomechanics2DSlide(s) &&
       !isMacroInspectSlide(s) &&
+      !s.model_glb?.trim() &&
       (s.depth_layer || s.auto_studio) &&
       s.image.trim().length > 0,
   );
@@ -849,6 +874,7 @@ export function projectNeedsDepthMaps(project: ProjectConfig): boolean {
   return project.slides.some(
     (s) =>
       isStage3DSlide(s) &&
+      !s.model_glb?.trim() &&
       s.image.trim().length > 0 &&
       !s.split_comparison?.enabled,
   );
