@@ -78,6 +78,8 @@ const LAYOUT_OPTIONS: readonly SlideLayout[] = [
   "spec_pills",
   "outro",
   "stage_3d",
+  "biomechanics_2d",
+  "macro_inspect",
 ];
 
 const THEME_OPTIONS: readonly ThemeId[] = [

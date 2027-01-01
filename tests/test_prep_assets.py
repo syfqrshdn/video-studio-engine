@@ -152,3 +152,66 @@ def test_prep_assets_for_project_handles_videos_dir_trim_crop_and_imageless_spli
 
     # Imageless split_comparison slide stays empty
     assert slides[3]["image"] == ""
+
+
+def test_prep_assets_processes_macro_items_trim_and_crop(tmp_path: Path):
+    prod_dir = tmp_path / "products" / "macro-demo"
+    keyframes_dir = prod_dir / "keyframes"
+    videos_dir = prod_dir / "videos"
+    keyframes_dir.mkdir(parents=True)
+    videos_dir.mkdir(parents=True)
+
+    raw_shot = keyframes_dir / "shot.png"
+    raw_hardware = keyframes_dir / "hardware.png"
+    _make_synthetic_mobile_screenshot(360, 780).save(raw_shot, format="PNG")
+    hw_im = Image.new("RGB", (400, 400), (20, 20, 20))
+    ImageDraw.Draw(hw_im).rectangle((100, 100, 299, 299), fill=(210, 45, 55))
+    hw_im.save(raw_hardware, format="PNG")
+
+    video_cfg = videos_dir / "02-macro.json"
+    video_cfg.write_text(
+        json.dumps(
+            {
+                "product_slug": "macro-demo",
+                "slides": [
+                    {
+                        "id": "s-macro",
+                        "layout": "macro_inspect",
+                        "image": "",
+                        "macro_items": [
+                            {
+                                "image": "keyframes/shot.png",
+                                "auto_trim_screenshot": True,
+                                "title": "STEEL D-RING",
+                                "detail": "Clean trimmed shot",
+                            },
+                            {
+                                "image": "keyframes/hardware.png",
+                                "crop": [0.25, 0.25, 0.5, 0.5],
+                                "title": "BOX STITCHING",
+                                "detail": "Exact 200x200 center macro crop",
+                            },
+                        ],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    out_dir = tmp_path / "out" / "prepared"
+    out_project = pa.prep_assets_for_project(video_cfg, out_dir)
+    prepared = json.loads(out_project.read_text(encoding="utf-8"))
+    slide = prepared["slides"][0]
+
+    assert slide["image"] == ""
+    items = slide["macro_items"]
+    assert len(items) == 2
+
+    with Image.open(out_dir / items[0]["image"]) as trimmed_im:
+        assert trimmed_im.height < 780
+
+    with Image.open(out_dir / items[1]["image"]) as cropped_im:
+        assert cropped_im.size == (200, 200)
+        assert cropped_im.getpixel((100, 100)) == (210, 45, 55)
+

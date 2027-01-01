@@ -238,15 +238,15 @@ def prep_assets_for_project(
     slides = prepared_project.get("slides", [])
     processed_count = 0
 
-    for idx, slide in enumerate(slides):
-        image_rel = str(slide.get("image") or "").strip()
-        if not image_rel:
-            continue
-
-        src_path = resolve_slide_image_path(proj_file, image_rel)
-        needs_trim = bool(slide.get("auto_trim_screenshot", False))
-        crop_spec = slide.get("crop")
-        dest_name = f"{idx:02d}-{src_path.name}"
+    def _prepare_single_image(
+        src_rel: str,
+        dest_name: str,
+        needs_trim: bool,
+        crop_spec: Any,
+        label: str,
+    ) -> str:
+        nonlocal processed_count
+        src_path = resolve_slide_image_path(proj_file, src_rel)
         dest_path = assets_dir / dest_name
 
         if needs_trim or crop_spec is not None:
@@ -260,7 +260,7 @@ def prep_assets_for_project(
                 _save_prepared_image(working, dest_path)
                 processed_count += 1
                 print(
-                    f"→ [PREP] {slide.get('id', idx)} ({src_path.name}): "
+                    f"→ [PREP] {label} ({src_path.name}): "
                     f"{orig_size[0]}x{orig_size[1]} -> {working.size[0]}x{working.size[1]} "
                     f"(trim={needs_trim}, crop={crop_spec is not None})"
                 )
@@ -268,7 +268,37 @@ def prep_assets_for_project(
             # Byte-exact copy preserves SHA-256 cutout/depth cache determinism
             shutil.copy2(src_path, dest_path)
 
-        slide["image"] = f"assets/{dest_name}"
+        return f"assets/{dest_name}"
+
+    for idx, slide in enumerate(slides):
+        slide_label = str(slide.get("id", idx))
+        image_rel = str(slide.get("image") or "").strip()
+        if image_rel:
+            src_name = resolve_slide_image_path(proj_file, image_rel).name
+            slide["image"] = _prepare_single_image(
+                src_rel=image_rel,
+                dest_name=f"{idx:02d}-{src_name}",
+                needs_trim=bool(slide.get("auto_trim_screenshot", False)),
+                crop_spec=slide.get("crop"),
+                label=slide_label,
+            )
+
+        macro_items = slide.get("macro_items")
+        if isinstance(macro_items, list):
+            for m_idx, item in enumerate(macro_items):
+                if not isinstance(item, dict):
+                    continue
+                item_img = str(item.get("image") or "").strip()
+                if not item_img:
+                    continue
+                m_src_name = resolve_slide_image_path(proj_file, item_img).name
+                item["image"] = _prepare_single_image(
+                    src_rel=item_img,
+                    dest_name=f"{idx:02d}-macro-{m_idx:02d}-{m_src_name}",
+                    needs_trim=bool(item.get("auto_trim_screenshot", False)),
+                    crop_spec=item.get("crop"),
+                    label=f"{slide_label}[macro:{m_idx}]",
+                )
 
     out_project_path = out_root / "project.json"
     with out_project_path.open("w", encoding="utf-8") as fh:

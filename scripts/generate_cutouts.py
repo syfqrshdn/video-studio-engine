@@ -156,6 +156,8 @@ def generate_cutouts_for_project(
     slides = project.get("slides", [])
     targets: list[tuple[str, Path, float]] = []
     for slide in slides:
+        if slide.get("layout") in ("biomechanics_2d", "macro_inspect"):
+            continue
         if not (slide.get("depth_layer", True) or slide.get("auto_studio", False)):
             continue
         img_rel = str(slide.get("image") or "").strip()
