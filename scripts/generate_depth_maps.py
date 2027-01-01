@@ -249,9 +249,18 @@ def generate_depth_maps_for_project(
     for slide in slides:
         if not is_stage_3d_slide(slide):
             continue
+        split_cfg = slide.get("split_comparison")
+        if isinstance(split_cfg, dict) and split_cfg.get("enabled", True):
+            continue
+        img_rel = str(slide.get("image") or "").strip()
+        if not img_rel:
+            continue
         slide_id = str(slide["id"])
-        img_rel = str(slide["image"])
         img_path = (proj_dir / img_rel).resolve()
+        if not img_path.is_file() and proj_dir.name == "videos":
+            parent_img = (proj_dir.parent / img_rel).resolve()
+            if parent_img.is_file():
+                img_path = parent_img
         targets.append((slide_id, img_path))
 
     manifest: dict[str, str] = {}

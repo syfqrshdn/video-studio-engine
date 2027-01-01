@@ -37,6 +37,7 @@ import { compileTimelineWav } from "../src/audio/sfxSynthesizer";
 import type { ProductVideoProps } from "../src/remotion/ProductVideo";
 import {
   VARIANT_KEYS,
+  applyHookToProject,
   computeTotalDurationInFrames,
   isStage3DSlide,
   resolveRenderSpecs,
@@ -52,6 +53,7 @@ export type RenderVariantOptions = {
   readonly cutoutDir?: string;
   readonly depthDir?: string;
   readonly gl?: OpenGlRenderer;
+  readonly hookIndex?: number;
   readonly outPath: string;
   readonly serveUrlOverride?: string;
 };
@@ -194,7 +196,11 @@ export async function renderVariant(
   const projectFile = path.resolve(opts.projectPath);
   const projectDir = path.dirname(projectFile);
   const rawJson = JSON.parse(fs.readFileSync(projectFile, "utf-8")) as unknown;
-  const project = validateProjectJson(rawJson);
+  const validatedProject = validateProjectJson(rawJson);
+  const project =
+    opts.hookIndex !== undefined
+      ? applyHookToProject(validatedProject, opts.hookIndex)
+      : validatedProject;
   const specs = resolveRenderSpecs(project, opts.mode);
   const resolvedProject = {
     ...project,
@@ -250,13 +256,22 @@ export async function renderVariant(
 
   for (let i = 0; i < resolvedProject.slides.length; i += 1) {
     const slide = resolvedProject.slides[i];
-    const absImage = path.resolve(projectDir, slide.image);
-    if (!fs.existsSync(absImage)) {
-      throw new Error(`Slide '${slide.id}' image not found: ${absImage}`);
+    const imageRel = slide.image.trim();
+    if (imageRel.length > 0) {
+      let absImage = path.resolve(projectDir, imageRel);
+      if (!fs.existsSync(absImage) && path.basename(projectDir) === "videos") {
+        const parentCandidate = path.resolve(projectDir, "..", imageRel);
+        if (fs.existsSync(parentCandidate)) {
+          absImage = parentCandidate;
+        }
+      }
+      if (!fs.existsSync(absImage)) {
+        throw new Error(`Slide '${slide.id}' image not found: ${absImage}`);
+      }
+      const routePath = `/asset/${i}${path.extname(absImage)}`;
+      routes.set(routePath, absImage);
+      assetKeyToRoute.set(slide.image, routePath);
     }
-    const routePath = `/asset/${i}${path.extname(absImage)}`;
-    routes.set(routePath, absImage);
-    assetKeyToRoute.set(slide.image, routePath);
 
     if (opts.cutoutDir && (slide.depth_layer || slide.auto_studio || isStage3DSlide(slide))) {
       const cutoutName = manifest[slide.id] ?? `${slide.id}.png`;
@@ -479,6 +494,7 @@ function parseCliArgs(argv: string[]): RenderVariantOptions {
   let cutoutDir: string | undefined;
   let depthDir: string | undefined;
   let gl: OpenGlRenderer | undefined;
+  let hookIndex: number | undefined;
   let outPath = "";
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -490,10 +506,11 @@ function parseCliArgs(argv: string[]): RenderVariantOptions {
     else if (tok === "--depth-dir") depthDir = argv[++i] ?? "";
     else if (tok === "--gl") gl = (argv[++i] ?? "") as OpenGlRenderer;
     else if (tok.startsWith("--gl=")) gl = tok.slice("--gl=".length) as OpenGlRenderer;
+    else if (tok === "--hook-index") hookIndex = Number(argv[++i]);
     else if (tok === "--out") outPath = argv[++i] ?? "";
     else if (tok === "--help" || tok === "-h") {
       console.log(
-        "Usage: npx tsx scripts/render_variant.ts --project <project.json> --variant <en_soft|en_hard|bm_soft|bm_hard> [--mode draft|final] [--cutout-dir <dir>] [--depth-dir <dir>] [--gl angle|swangle] --out <output.mp4>",
+        "Usage: npx tsx scripts/render_variant.ts --project <project.json> --variant <en_soft|en_hard|bm_soft|bm_hard> [--mode draft|final] [--cutout-dir <dir>] [--depth-dir <dir>] [--gl angle|swangle] [--hook-index <n>] --out <output.mp4>",
       );
       process.exit(0);
     } else {
@@ -514,8 +531,11 @@ function parseCliArgs(argv: string[]): RenderVariantOptions {
       `Invalid --gl '${gl}'. Must be one of: ${ALLOWED_GL_RENDERERS.join(", ")}`,
     );
   }
+  if (hookIndex !== undefined && (!Number.isInteger(hookIndex) || hookIndex < 0)) {
+    throw new Error(`Invalid --hook-index '${hookIndex}'. Must be a non-negative integer.`);
+  }
 
-  return { projectPath, variant, mode, cutoutDir, depthDir, gl, outPath };
+  return { projectPath, variant, mode, cutoutDir, depthDir, gl, hookIndex, outPath };
 }
 
 const isDirectRun =

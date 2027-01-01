@@ -2,7 +2,7 @@ import "@react-three/fiber";
 import { useThree } from "@react-three/fiber";
 import { ThreeCanvas } from "@remotion/three";
 import type React from "react";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
   AbsoluteFill,
   continueRender,
@@ -15,10 +15,20 @@ import {
 import * as THREE from "three";
 import {
   AVATAR_ACCENT_EDGE,
+  SchematicPropsRenderer,
   WireframeBody,
   WireframeHand,
+  resolveAvatarTransform,
+  type AvatarTransform,
 } from "../../3d/avatars";
 import { computeStage3DCameraPose } from "../../3d/cameraPresets";
+import {
+  HIGHLIGHT_ALIGNED_COLOR,
+  HIGHLIGHT_STRAIN_COLOR,
+  computeRigAnchorWorldPositions,
+  interpolateRigKeyframes,
+  resolveHighlightZoneMap,
+} from "../../3d/rigKinematics";
 import { getMotionPresetProfile } from "../../presets/motionPresets";
 import {
   CANVAS_HEIGHT,
@@ -27,9 +37,17 @@ import {
 } from "../../presets/safeZones";
 import {
   resolveStage3DConfig,
+  type HighlightTone,
+  type HighlightZoneItem,
   type MotionPreset,
+  type RigAnchor,
+  type RigKeyframe,
   type SlideConfig,
+  type Stage3DAvatar,
+  type Stage3DAvatarPosition,
   type Stage3DCameraPreset,
+  type Stage3DProp,
+  type Stage3DSplitSide,
   type VariantCopy,
 } from "../../schema/projectSchema";
 import { colorWithOpacity, type ResolvedTheme } from "../../themes/themes";
@@ -102,7 +120,6 @@ function useRemotionTexture(
       },
       undefined,
       () => {
-        // Fall back gracefully without failing the entire video render
         if (!disposed) {
           setTexture(null);
         }
@@ -126,21 +143,26 @@ function useRemotionTexture(
 const Stage3DCameraRig: React.FC<{
   readonly preset: Stage3DCameraPreset;
   readonly progress: number;
-}> = ({ preset, progress }) => {
+  readonly distanceScale?: number;
+}> = ({ preset, progress, distanceScale = 1 }) => {
   const { camera, invalidate } = useThree();
   const pose = computeStage3DCameraPose(preset, progress);
 
+  const px = pose.position[0] * distanceScale;
+  const py = pose.position[1] * distanceScale;
+  const pz = pose.position[2] * distanceScale;
+
   useLayoutEffect(() => {
-    camera.position.set(pose.position[0], pose.position[1], pose.position[2]);
+    camera.position.set(px, py, pz);
     camera.lookAt(pose.target[0], pose.target[1], pose.target[2]);
     camera.updateMatrixWorld();
     invalidate();
   }, [
     camera,
     invalidate,
-    pose.position[0],
-    pose.position[1],
-    pose.position[2],
+    px,
+    py,
+    pz,
     pose.target[0],
     pose.target[1],
     pose.target[2],
@@ -190,12 +212,131 @@ const DepthMeshProductPlane: React.FC<{
   );
 };
 
+const RigWithPropsAssembly: React.FC<{
+  readonly avatar: Stage3DAvatar;
+  readonly avatarPosition: Stage3DAvatarPosition;
+  readonly rigKeyframes?: readonly RigKeyframe[];
+  readonly highlightZones?: readonly HighlightZoneItem[];
+  readonly defaultHighlightTone: HighlightTone;
+  readonly propsList?: readonly Stage3DProp[];
+  readonly accentColor: string;
+  readonly frame: number;
+  readonly totalFrames: number;
+  readonly fps: number;
+  readonly transformOverride?: AvatarTransform;
+}> = ({
+  avatar,
+  avatarPosition,
+  rigKeyframes,
+  highlightZones,
+  defaultHighlightTone,
+  propsList,
+  accentColor,
+  frame,
+  totalFrames,
+  fps,
+  transformOverride,
+}) => {
+  const denom = Math.max(1, totalFrames - 1);
+  const progress = Math.max(0, Math.min(1, frame / denom));
+
+  const rootTransform = useMemo(
+    () =>
+      transformOverride ??
+      resolveAvatarTransform(avatar, avatarPosition, progress),
+    [transformOverride, avatar, avatarPosition, progress],
+  );
+
+  const pose = useMemo(
+    () => interpolateRigKeyframes(rigKeyframes, progress),
+    [rigKeyframes, progress],
+  );
+
+  const highlightMap = useMemo(
+    () =>
+      resolveHighlightZoneMap(highlightZones, defaultHighlightTone, accentColor),
+    [highlightZones, defaultHighlightTone, accentColor],
+  );
+
+  const anchors = useMemo(
+    () => computeRigAnchorWorldPositions(pose, rootTransform),
+    [pose, rootTransform],
+  );
+
+  const sampleAnchorAtFrame = useCallback(
+    (anchor: RigAnchor, sampleFrame: number) => {
+      const sampleProgress = Math.max(0, Math.min(1, sampleFrame / denom));
+      const sampleTransform =
+        transformOverride ??
+        resolveAvatarTransform(avatar, avatarPosition, sampleProgress);
+      const samplePose = interpolateRigKeyframes(rigKeyframes, sampleProgress);
+      const sampleAnchors = computeRigAnchorWorldPositions(
+        samplePose,
+        sampleTransform,
+      );
+      return sampleAnchors[anchor];
+    },
+    [denom, transformOverride, avatar, avatarPosition, rigKeyframes],
+  );
+
+  return (
+    <group>
+      {avatar === "wireframe_body" ? (
+        <WireframeBody
+          avatarPosition={avatarPosition}
+          progress={progress}
+          accentColor={accentColor}
+          pose={pose}
+          highlightMap={highlightMap}
+          transformOverride={rootTransform}
+        />
+      ) : avatar === "wireframe_hand" ? (
+        <WireframeHand
+          avatarPosition={avatarPosition}
+          progress={progress}
+          accentColor={accentColor}
+          pose={pose}
+          highlightMap={highlightMap}
+          transformOverride={rootTransform}
+        />
+      ) : null}
+
+      {propsList && propsList.length > 0 ? (
+        <SchematicPropsRenderer
+          props={propsList}
+          anchors={anchors}
+          currentFrame={frame}
+          fps={fps}
+          sampleAnchorAtFrame={sampleAnchorAtFrame}
+          accentColor={accentColor}
+        />
+      ) : null}
+    </group>
+  );
+};
+
+function resolveSideAccentColor(
+  side: Stage3DSplitSide,
+  fallbackTone: HighlightTone,
+  themeAccent: string,
+): string {
+  if (side.accent_color) return side.accent_color;
+  const tone = side.tone ?? fallbackTone;
+  if (tone === "aligned" || tone === "locked") return HIGHLIGHT_ALIGNED_COLOR;
+  if (tone === "accent") return themeAccent;
+  return HIGHLIGHT_STRAIN_COLOR;
+}
+
 /**
  * `stage_3d` layout:
- * 2.5D Depth-Mesh product plane (100% real product photo + Depth Anything V2
- * displacement map + optional BiRefNet cutout alpha mask) staged with optional
- * procedural Three.js wireframe avatar rigs (`wireframe_body` / `wireframe_hand`)
- * and deterministic frame-driven camera presets (strictly <= ±22° yaw/pitch).
+ * - Single-rig mode: 2.5D depth-displaced product plane (100% real product photo +
+ *   Depth Anything V2 displacement map + optional BiRefNet cutout alpha mask)
+ *   combined with an optional data-driven 12-joint articulated wireframe rig
+ *   (`rig_keyframes`, `highlight_zones`, schematic `props` including damped-pendulum
+ *   `dangling_strap`).
+ * - `split_comparison` mode: two side-by-side articulated wireframe rigs inside
+ *   one 9:16 frame (e.g. Left = Strain / Without vs Right = Aligned / With)
+ *   with safe-zone top & bottom comparison labels.
  */
 export const Stage3DSlide: React.FC<Stage3DSlideProps> = ({
   slide,
@@ -238,11 +379,39 @@ export const Stage3DSlide: React.FC<Stage3DSlideProps> = ({
   const hasOverlayCard = Boolean(badge || headline || subheadline);
   const cardBg = colorWithOpacity(theme.surface_color, theme.card_opacity);
 
-  // Use crisp crimson highlight (#E63946) for wireframe accents unless theme overrides accent
   const avatarAccent =
     theme.id === "dark_blueprint" && theme.accent_color === "#38BDF8"
       ? AVATAR_ACCENT_EDGE
       : theme.accent_color;
+
+  const splitCfg = slide.split_comparison?.enabled ? slide.split_comparison : null;
+
+  const splitLeftAccent = splitCfg
+    ? resolveSideAccentColor(splitCfg.left, "strain", theme.accent_color)
+    : HIGHLIGHT_STRAIN_COLOR;
+  const splitRightAccent = splitCfg
+    ? resolveSideAccentColor(splitCfg.right, "aligned", theme.accent_color)
+    : HIGHLIGHT_ALIGNED_COLOR;
+
+  const splitLeftTransform = useMemo<AvatarTransform>(
+    () => ({
+      position: [-0.82, -0.18, -0.25],
+      rotation: [0, 0.16, 0],
+      scale: 0.68,
+    }),
+    [],
+  );
+
+  const splitRightTransform = useMemo<AvatarTransform>(
+    () => ({
+      position: [0.82, -0.18, -0.25],
+      rotation: [0, -0.16, 0],
+      scale: 0.68,
+    }),
+    [],
+  );
+
+  const hasProductPlane = !splitCfg && Boolean(cutoutUrl ?? imageUrl);
 
   return (
     <AbsoluteFill
@@ -251,7 +420,7 @@ export const Stage3DSlide: React.FC<Stage3DSlideProps> = ({
         overflow: "hidden",
       }}
     >
-      {/* 2.5D Depth-Mesh + Wireframe Avatar WebGL Stage */}
+      {/* 2.5D Depth-Mesh + Universal Wireframe Rig WebGL Stage */}
       <ThreeCanvas
         width={CANVAS_WIDTH}
         height={CANVAS_HEIGHT}
@@ -270,7 +439,11 @@ export const Stage3DSlide: React.FC<Stage3DSlideProps> = ({
           height: CANVAS_HEIGHT,
         }}
       >
-        <Stage3DCameraRig preset={stageCfg.camera_preset} progress={progress} />
+        <Stage3DCameraRig
+          preset={stageCfg.camera_preset}
+          progress={progress}
+          distanceScale={splitCfg ? 1.18 : 1}
+        />
 
         {/* Soft neutral lighting preserving 100% real product textures & colors */}
         <ambientLight intensity={1.9} />
@@ -281,27 +454,79 @@ export const Stage3DSlide: React.FC<Stage3DSlideProps> = ({
           color="#E2E8F0"
         />
 
-        {stageCfg.avatar === "wireframe_body" ? (
-          <WireframeBody
-            avatarPosition={stageCfg.avatar_position}
-            progress={progress}
-            accentColor={avatarAccent}
-          />
-        ) : stageCfg.avatar === "wireframe_hand" ? (
-          <WireframeHand
-            avatarPosition={stageCfg.avatar_position}
-            progress={progress}
-            accentColor={avatarAccent}
-          />
-        ) : null}
+        {splitCfg ? (
+          <group>
+            <RigWithPropsAssembly
+              avatar={splitCfg.left.avatar}
+              avatarPosition="left"
+              rigKeyframes={splitCfg.left.rig_keyframes}
+              highlightZones={splitCfg.left.highlight_zones}
+              defaultHighlightTone={splitCfg.left.tone ?? "strain"}
+              propsList={splitCfg.left.props}
+              accentColor={splitLeftAccent}
+              frame={frame}
+              totalFrames={slideDurationInFrames}
+              fps={fps}
+              transformOverride={splitLeftTransform}
+            />
+            <RigWithPropsAssembly
+              avatar={splitCfg.right.avatar}
+              avatarPosition="right"
+              rigKeyframes={splitCfg.right.rig_keyframes}
+              highlightZones={splitCfg.right.highlight_zones}
+              defaultHighlightTone={splitCfg.right.tone ?? "aligned"}
+              propsList={splitCfg.right.props}
+              accentColor={splitRightAccent}
+              frame={frame}
+              totalFrames={slideDurationInFrames}
+              fps={fps}
+              transformOverride={splitRightTransform}
+            />
+          </group>
+        ) : (
+          <group>
+            {stageCfg.avatar !== "none" ||
+            (slide.props && slide.props.length > 0) ? (
+              <RigWithPropsAssembly
+                avatar={stageCfg.avatar}
+                avatarPosition={stageCfg.avatar_position}
+                rigKeyframes={slide.rig_keyframes}
+                highlightZones={slide.highlight_zones}
+                defaultHighlightTone="target"
+                propsList={slide.props}
+                accentColor={avatarAccent}
+                frame={frame}
+                totalFrames={slideDurationInFrames}
+                fps={fps}
+              />
+            ) : null}
 
-        <DepthMeshProductPlane
-          imageUrl={imageUrl}
-          cutoutUrl={cutoutUrl}
-          depthMapUrl={depthMapUrl}
-          depthStrength={stageCfg.depth_strength}
-        />
+            {hasProductPlane ? (
+              <DepthMeshProductPlane
+                imageUrl={imageUrl}
+                cutoutUrl={cutoutUrl}
+                depthMapUrl={depthMapUrl}
+                depthStrength={stageCfg.depth_strength}
+              />
+            ) : null}
+          </group>
+        )}
       </ThreeCanvas>
+
+      {/* Center vertical split divider when split_comparison is active */}
+      {splitCfg ? (
+        <div
+          style={{
+            position: "absolute",
+            left: CANVAS_WIDTH / 2 - 1,
+            top: TIKTOK_SAFE_BOUNDS.top + 160,
+            bottom: CANVAS_HEIGHT - TIKTOK_SAFE_BOUNDS.bottom + 80,
+            width: 2,
+            background: `linear-gradient(180deg, transparent 0%, ${splitCfg.divider_color ?? "rgba(148, 163, 184, 0.42)"} 20%, ${splitCfg.divider_color ?? "rgba(148, 163, 184, 0.42)"} 80%, transparent 100%)`,
+            pointerEvents: "none",
+          }}
+        />
+      ) : null}
 
       {/* Subtle top/bottom vignette for typography legibility */}
       <AbsoluteFill
@@ -311,78 +536,213 @@ export const Stage3DSlide: React.FC<Stage3DSlideProps> = ({
         }}
       />
 
-      {/* TikTok Shop Safe-Zone Overlay Copy (y >= 220, x <= 910, y <= 1460) */}
-      {hasOverlayCard ? (
-        <AbsoluteFill style={{ pointerEvents: "none" }}>
-          <div
-            style={{
-              position: "absolute",
-              left: TIKTOK_SAFE_BOUNDS.left,
-              top: TIKTOK_SAFE_BOUNDS.top + 16,
-              width: TIKTOK_SAFE_BOUNDS.width,
-              maxHeight: TIKTOK_SAFE_BOUNDS.height - 32,
-            }}
-          >
+      {/* TikTok Shop Safe-Zone Overlay Copy & Optional Split Comparison Labels */}
+      <AbsoluteFill style={{ pointerEvents: "none" }}>
+        <div
+          style={{
+            position: "absolute",
+            left: TIKTOK_SAFE_BOUNDS.left,
+            top: TIKTOK_SAFE_BOUNDS.top + 16,
+            width: TIKTOK_SAFE_BOUNDS.width,
+            height: TIKTOK_SAFE_BOUNDS.height - 32,
+            display: "flex",
+            flexDirection: "column",
+            justifyContent: "space-between",
+          }}
+        >
+          {/* Top Safe-Zone Headline & Optional Split Top Labels */}
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {hasOverlayCard ? (
+              <div
+                style={{
+                  backgroundColor: cardBg,
+                  border: `${theme.line_width}px solid ${theme.surface_border}`,
+                  borderRadius: theme.card_radius,
+                  padding: "20px 26px",
+                  backdropFilter: "blur(14px)",
+                  opacity: headerProgress,
+                  transform: `translate3d(0px, ${interpolate(headerProgress, [0, 1], [18, 0]).toFixed(2)}px, 0px)`,
+                }}
+              >
+                {badge ? (
+                  <div
+                    style={{
+                      fontFamily: theme.font_mono,
+                      fontSize: 19,
+                      fontWeight: 700,
+                      letterSpacing: "0.09em",
+                      textTransform: "uppercase",
+                      color: theme.accent_color,
+                      marginBottom: 8,
+                    }}
+                  >
+                    {badge}
+                  </div>
+                ) : null}
+
+                {headline ? (
+                  <div
+                    style={{
+                      fontFamily: theme.font_display,
+                      fontSize: 52,
+                      fontWeight: 900,
+                      lineHeight: 1.06,
+                      letterSpacing: "-0.025em",
+                      color: theme.text_primary,
+                    }}
+                  >
+                    {headline}
+                  </div>
+                ) : null}
+
+                {subheadline ? (
+                  <div
+                    style={{
+                      marginTop: 10,
+                      fontFamily: theme.font_body,
+                      fontSize: 26,
+                      fontWeight: 600,
+                      lineHeight: 1.3,
+                      color: theme.text_secondary,
+                    }}
+                  >
+                    {subheadline}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {splitCfg && (splitCfg.left.label || splitCfg.right.label) ? (
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr",
+                  gap: 14,
+                  opacity: headerProgress,
+                }}
+              >
+                <div
+                  style={{
+                    backgroundColor: cardBg,
+                    border: `2px solid ${splitLeftAccent}`,
+                    borderRadius: theme.card_radius,
+                    padding: "12px 16px",
+                    backdropFilter: "blur(12px)",
+                  }}
+                >
+                  <div
+                    style={{
+                      fontFamily: theme.font_mono,
+                      fontSize: 21,
+                      fontWeight: 800,
+                      letterSpacing: "0.06em",
+                      textTransform: "uppercase",
+                      color: splitLeftAccent,
+                    }}
+                  >
+                    {splitCfg.left.label ?? "WITHOUT"}
+                  </div>
+                  {splitCfg.left.sublabel ? (
+                    <div
+                      style={{
+                        marginTop: 4,
+                        fontFamily: theme.font_body,
+                        fontSize: 20,
+                        fontWeight: 600,
+                        color: theme.text_secondary,
+                      }}
+                    >
+                      {splitCfg.left.sublabel}
+                    </div>
+                  ) : null}
+                </div>
+
+                <div
+                  style={{
+                    backgroundColor: cardBg,
+                    border: `2px solid ${splitRightAccent}`,
+                    borderRadius: theme.card_radius,
+                    padding: "12px 16px",
+                    backdropFilter: "blur(12px)",
+                  }}
+                >
+                  <div
+                    style={{
+                      fontFamily: theme.font_mono,
+                      fontSize: 21,
+                      fontWeight: 800,
+                      letterSpacing: "0.06em",
+                      textTransform: "uppercase",
+                      color: splitRightAccent,
+                    }}
+                  >
+                    {splitCfg.right.label ?? "WITH"}
+                  </div>
+                  {splitCfg.right.sublabel ? (
+                    <div
+                      style={{
+                        marginTop: 4,
+                        fontFamily: theme.font_body,
+                        fontSize: 20,
+                        fontWeight: 600,
+                        color: theme.text_secondary,
+                      }}
+                    >
+                      {splitCfg.right.sublabel}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          {/* Optional Bottom Safe-Zone Split Comparison Labels (strictly y <= 1460) */}
+          {splitCfg &&
+          (splitCfg.left.bottom_label || splitCfg.right.bottom_label) ? (
             <div
               style={{
-                backgroundColor: cardBg,
-                border: `${theme.line_width}px solid ${theme.surface_border}`,
-                borderRadius: theme.card_radius,
-                padding: "22px 28px",
-                backdropFilter: "blur(14px)",
+                display: "grid",
+                gridTemplateColumns: "1fr 1fr",
+                gap: 14,
                 opacity: headerProgress,
-                transform: `translate3d(0px, ${interpolate(headerProgress, [0, 1], [18, 0]).toFixed(2)}px, 0px)`,
               }}
             >
-              {badge ? (
-                <div
-                  style={{
-                    fontFamily: theme.font_mono,
-                    fontSize: 19,
-                    fontWeight: 700,
-                    letterSpacing: "0.09em",
-                    textTransform: "uppercase",
-                    color: theme.accent_color,
-                    marginBottom: 8,
-                  }}
-                >
-                  {badge}
-                </div>
-              ) : null}
-
-              {headline ? (
-                <div
-                  style={{
-                    fontFamily: theme.font_display,
-                    fontSize: 54,
-                    fontWeight: 900,
-                    lineHeight: 1.06,
-                    letterSpacing: "-0.025em",
-                    color: theme.text_primary,
-                  }}
-                >
-                  {headline}
-                </div>
-              ) : null}
-
-              {subheadline ? (
-                <div
-                  style={{
-                    marginTop: 10,
-                    fontFamily: theme.font_body,
-                    fontSize: 27,
-                    fontWeight: 600,
-                    lineHeight: 1.3,
-                    color: theme.text_secondary,
-                  }}
-                >
-                  {subheadline}
-                </div>
-              ) : null}
+              <div
+                style={{
+                  backgroundColor: cardBg,
+                  border: `1.5px solid ${splitLeftAccent}`,
+                  borderRadius: theme.card_radius,
+                  padding: "12px 16px",
+                  backdropFilter: "blur(12px)",
+                  fontFamily: theme.font_body,
+                  fontSize: 22,
+                  fontWeight: 700,
+                  color: theme.text_primary,
+                  textAlign: "center",
+                }}
+              >
+                {splitCfg.left.bottom_label ?? ""}
+              </div>
+              <div
+                style={{
+                  backgroundColor: cardBg,
+                  border: `1.5px solid ${splitRightAccent}`,
+                  borderRadius: theme.card_radius,
+                  padding: "12px 16px",
+                  backdropFilter: "blur(12px)",
+                  fontFamily: theme.font_body,
+                  fontSize: 22,
+                  fontWeight: 700,
+                  color: theme.text_primary,
+                  textAlign: "center",
+                }}
+              >
+                {splitCfg.right.bottom_label ?? ""}
+              </div>
             </div>
-          </div>
-        </AbsoluteFill>
-      ) : null}
+          ) : null}
+        </div>
+      </AbsoluteFill>
     </AbsoluteFill>
   );
 };

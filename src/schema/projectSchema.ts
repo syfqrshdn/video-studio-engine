@@ -76,6 +76,200 @@ export const DEFAULT_STAGE_3D_DEPTH_STRENGTH = 0.35;
 export const DEFAULT_STAGE_3D_AVATAR: Stage3DAvatar = "none";
 export const DEFAULT_STAGE_3D_AVATAR_POSITION: Stage3DAvatarPosition = "behind";
 
+export const RIG_JOINT_NAMES = [
+  "spine",
+  "neck",
+  "shoulderL",
+  "shoulderR",
+  "elbowL",
+  "elbowR",
+  "wristL",
+  "wristR",
+  "hipL",
+  "hipR",
+  "kneeL",
+  "kneeR",
+] as const;
+export type RigJointName = (typeof RIG_JOINT_NAMES)[number];
+
+export const Vec3Schema = z.tuple([z.number(), z.number(), z.number()]);
+export type Vec3 = z.infer<typeof Vec3Schema>;
+
+/** Joint rotation in degrees: either `[rx, ry, rz]` Euler tuple or single primary-axis degree angle */
+export const JointRotationInputSchema = z.union([Vec3Schema, z.number()]);
+export type JointRotationInput = z.infer<typeof JointRotationInputSchema>;
+
+export const RigJointPoseSchema = z
+  .object({
+    spine: JointRotationInputSchema.optional(),
+    neck: JointRotationInputSchema.optional(),
+    shoulderL: JointRotationInputSchema.optional(),
+    shoulderR: JointRotationInputSchema.optional(),
+    elbowL: JointRotationInputSchema.optional(),
+    elbowR: JointRotationInputSchema.optional(),
+    wristL: JointRotationInputSchema.optional(),
+    wristR: JointRotationInputSchema.optional(),
+    hipL: JointRotationInputSchema.optional(),
+    hipR: JointRotationInputSchema.optional(),
+    kneeL: JointRotationInputSchema.optional(),
+    kneeR: JointRotationInputSchema.optional(),
+  })
+  .strict();
+export type RigJointPose = z.infer<typeof RigJointPoseSchema>;
+
+export const RigKeyframeSchema = z
+  .object({
+    t: z.number().min(0).max(1),
+    joints: RigJointPoseSchema.default({}),
+    loop: z.boolean().optional(),
+  })
+  .strict();
+export type RigKeyframe = z.infer<typeof RigKeyframeSchema>;
+
+export const HIGHLIGHT_ZONE_NAMES = [
+  "tricep",
+  "tricepL",
+  "tricepR",
+  "bicep",
+  "bicepL",
+  "bicepR",
+  "lateral_delt",
+  "lateral_deltL",
+  "lateral_deltR",
+  "shoulder",
+  "shoulderL",
+  "shoulderR",
+  "wrist",
+  "wristL",
+  "wristR",
+  "forearm",
+  "forearmL",
+  "forearmR",
+  "core",
+  "chest",
+  "upper_back",
+  "lower_back",
+  "hip",
+  "quad",
+  "knee",
+] as const;
+export const HighlightZoneNameSchema = z.enum(HIGHLIGHT_ZONE_NAMES);
+export type HighlightZoneName = z.infer<typeof HighlightZoneNameSchema>;
+
+export const HighlightToneSchema = z.enum([
+  "strain",
+  "target",
+  "aligned",
+  "locked",
+  "accent",
+]);
+export type HighlightTone = z.infer<typeof HighlightToneSchema>;
+
+export const HighlightZoneObjectSchema = z
+  .object({
+    zone: HighlightZoneNameSchema,
+    tone: HighlightToneSchema.optional(),
+    color: z.string().min(3).max(40).optional(),
+    intensity: z.number().min(0).max(2).optional(),
+  })
+  .strict();
+export type HighlightZoneObject = z.infer<typeof HighlightZoneObjectSchema>;
+
+export const HighlightZoneItemSchema = z.union([
+  HighlightZoneNameSchema,
+  HighlightZoneObjectSchema,
+]);
+export type HighlightZoneItem = z.infer<typeof HighlightZoneItemSchema>;
+
+export const RigAnchorSchema = z.enum([
+  "world",
+  "spine",
+  "neck",
+  "waist",
+  "shoulderL",
+  "shoulderR",
+  "elbowL",
+  "elbowR",
+  "wristL",
+  "wristR",
+  "handL",
+  "handR",
+  "hipL",
+  "hipR",
+  "kneeL",
+  "kneeR",
+]);
+export type RigAnchor = z.infer<typeof RigAnchorSchema>;
+
+export const Stage3DPropTypeSchema = z.enum([
+  "cable",
+  "bar",
+  "box",
+  "cylinder",
+  "belt",
+  "dangling_strap",
+]);
+export type Stage3DPropType = z.infer<typeof Stage3DPropTypeSchema>;
+
+export const Stage3DPropSchema = z
+  .object({
+    type: Stage3DPropTypeSchema,
+    anchor: RigAnchorSchema.default("world"),
+    /** World-space pulley/origin coordinates for `cable`, or optional origin offset */
+    from: Vec3Schema.optional(),
+    /** Optional explicit world-space end coordinates (defaults to tracking `anchor`) */
+    to: Vec3Schema.optional(),
+    position: Vec3Schema.optional(),
+    rotation: Vec3Schema.optional(),
+    size: Vec3Schema.optional(),
+    length: z.number().min(0.05).max(4).optional(),
+    width: z.number().min(0.01).max(1).optional(),
+    segments: z.number().int().min(3).max(24).optional(),
+    damping: z.number().min(0.05).max(3.0).optional(),
+    gravity: z.number().min(0.1).max(25).optional(),
+    color: z.string().min(3).max(40).optional(),
+    accent_color: z.string().min(3).max(40).optional(),
+  })
+  .strict();
+export type Stage3DProp = z.infer<typeof Stage3DPropSchema>;
+
+export const Stage3DSplitSideSchema = z
+  .object({
+    label: z.string().max(48).optional(),
+    sublabel: z.string().max(64).optional(),
+    bottom_label: z.string().max(64).optional(),
+    tone: HighlightToneSchema.optional(),
+    accent_color: z.string().min(3).max(40).optional(),
+    avatar: Stage3DAvatarSchema.default("wireframe_body"),
+    rig_keyframes: z.array(RigKeyframeSchema).max(32).optional(),
+    highlight_zones: z.array(HighlightZoneItemSchema).max(16).optional(),
+    props: z.array(Stage3DPropSchema).max(12).optional(),
+  })
+  .strict();
+export type Stage3DSplitSide = z.infer<typeof Stage3DSplitSideSchema>;
+
+export const Stage3DSplitComparisonSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    left: Stage3DSplitSideSchema,
+    right: Stage3DSplitSideSchema,
+    divider_color: z.string().min(3).max(40).optional(),
+  })
+  .strict();
+export type Stage3DSplitComparison = z.infer<typeof Stage3DSplitComparisonSchema>;
+
+export const NormalizedCropSchema = z
+  .tuple([
+    z.number().min(0).max(1),
+    z.number().min(0).max(1),
+    z.number().gt(0).max(1),
+    z.number().gt(0).max(1),
+  ])
+  .refine(([x, y, w, h]) => x + w <= 1.0001 && y + h <= 1.0001, {
+    message: "crop [x, y, w, h] must stay within normalized [0, 1] image bounds",
+  });
+export type NormalizedCrop = z.infer<typeof NormalizedCropSchema>;
+
 export const GridZoneSchema = z.enum([
   "top-left",
   "top-center",
@@ -204,7 +398,7 @@ const BaseSlideSchema = z
   .object({
     id: z.string().min(1).max(64),
     type: z.literal("stage_3d").optional(),
-    image: z.string().min(1),
+    image: z.string(),
     duration_sec: z.number().min(0.5).max(15).default(3.0),
     layout: SlideLayoutSchema,
     depth_layer: z.boolean().default(true),
@@ -217,18 +411,41 @@ const BaseSlideSchema = z
     }),
     cinema_fx: CinemaFxSchema.optional(),
     sfx: SlideSfxSchema.default({}),
+    // Optional Python auto-prep directives (run before cutouts/depth/render)
+    auto_trim_screenshot: z.boolean().optional(),
+    crop: NormalizedCropSchema.optional(),
+    // Optional A/B hook headlines (typically set on Slide 1 for multi-MP4 hook batching)
+    hooks: z.array(z.string().min(1).max(80)).min(1).max(12).optional(),
     // Optional 2.5D/3D staging fields (used when type/layout === "stage_3d")
     camera_preset: Stage3DCameraPresetSchema.optional(),
     depth_strength: z.number().min(0).max(0.8).optional(),
     avatar: Stage3DAvatarSchema.optional(),
     avatar_position: Stage3DAvatarPositionSchema.optional(),
+    rig_keyframes: z.array(RigKeyframeSchema).max(32).optional(),
+    highlight_zones: z.array(HighlightZoneItemSchema).max(16).optional(),
+    props: z.array(Stage3DPropSchema).max(12).optional(),
+    split_comparison: Stage3DSplitComparisonSchema.optional(),
     // Concise optional slide-level copy fallbacks for stage_3d slides
     badge: z.string().max(40).optional(),
     h1: z.string().max(80).optional(),
     sub: z.string().max(110).optional(),
     copy: SlideCopyMapSchema,
   })
-  .strict();
+  .strict()
+  .superRefine((slide, ctx) => {
+    const isStage3D = slide.type === "stage_3d" || slide.layout === "stage_3d";
+    const allowsImageless3D =
+      isStage3D &&
+      (Boolean(slide.split_comparison?.enabled) ||
+        (slide.avatar !== undefined && slide.avatar !== "none"));
+    if (!allowsImageless3D && slide.image.trim().length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["image"],
+        message: "image path is required unless stage_3d renders a wireframe avatar or split_comparison",
+      });
+    }
+  });
 
 function normalizeStage3DSlideInput(raw: unknown): unknown {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -244,6 +461,7 @@ function normalizeStage3DSlideInput(raw: unknown): unknown {
     ...obj,
     type: "stage_3d",
     layout: obj.layout ?? "stage_3d",
+    image: typeof obj.image === "string" ? obj.image : "",
     camera_preset: obj.camera_preset ?? DEFAULT_STAGE_3D_CAMERA_PRESET,
     depth_strength: obj.depth_strength ?? DEFAULT_STAGE_3D_DEPTH_STRENGTH,
     avatar: obj.avatar ?? DEFAULT_STAGE_3D_AVATAR,
@@ -436,14 +654,77 @@ export function isStage3DSlide(
  * Returns whether any slide requires BiRefNet foreground cutout generation.
  */
 export function projectNeedsCutouts(project: ProjectConfig): boolean {
-  return project.slides.some((s) => s.depth_layer || s.auto_studio);
+  return project.slides.some(
+    (s) => (s.depth_layer || s.auto_studio) && s.image.trim().length > 0,
+  );
 }
 
 /**
- * Returns whether any slide requires Depth Anything V2 depth map generation (`stage_3d`).
+ * Returns whether any slide requires Depth Anything V2 depth map generation (`stage_3d` with source image).
  */
 export function projectNeedsDepthMaps(project: ProjectConfig): boolean {
-  return project.slides.some((s) => isStage3DSlide(s));
+  return project.slides.some(
+    (s) =>
+      isStage3DSlide(s) &&
+      s.image.trim().length > 0 &&
+      !s.split_comparison?.enabled,
+  );
+}
+
+/**
+ * Returns whether any slide requests Python auto-prep (`auto_trim_screenshot` or normalized `crop`).
+ */
+export function projectNeedsAssetPrep(project: ProjectConfig): boolean {
+  return project.slides.some(
+    (s) =>
+      (Boolean(s.auto_trim_screenshot) || Boolean(s.crop)) &&
+      s.image.trim().length > 0,
+  );
+}
+
+/**
+ * Extracts optional A/B hook headlines declared on Slide 1.
+ */
+export function extractProjectHooks(project: ProjectConfig): readonly string[] {
+  const first = project.slides[0];
+  if (!first?.hooks || first.hooks.length === 0) {
+    return [];
+  }
+  return first.hooks.map((h) => h.trim()).filter((h) => h.length > 0);
+}
+
+/**
+ * Returns a copy of `project` with Slide 1's headline overridden by `hooks[hookIndex]`.
+ */
+export function applyHookToProject(
+  project: ProjectConfig,
+  hookIndex: number,
+): ProjectConfig {
+  const hooks = extractProjectHooks(project);
+  if (hooks.length === 0) {
+    return project;
+  }
+  if (!Number.isInteger(hookIndex) || hookIndex < 0 || hookIndex >= hooks.length) {
+    throw new Error(
+      `Invalid hookIndex=${hookIndex}. Slide 1 defines ${hooks.length} hook(s).`,
+    );
+  }
+  const hookHeadline = hooks[hookIndex];
+  const first = project.slides[0];
+  const updatedFirst: SlideConfig = {
+    ...first,
+    h1: first.h1 !== undefined ? hookHeadline : first.h1,
+    copy: {
+      en_soft: { ...first.copy.en_soft, headline: hookHeadline },
+      en_hard: { ...first.copy.en_hard, headline: hookHeadline },
+      bm_soft: { ...first.copy.bm_soft, headline: hookHeadline },
+      bm_hard: { ...first.copy.bm_hard, headline: hookHeadline },
+    },
+  };
+  return {
+    ...project,
+    slides: [updatedFirst, ...project.slides.slice(1)],
+  };
 }
 
 /**
