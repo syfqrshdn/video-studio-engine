@@ -46,6 +46,8 @@ export const SlideLayoutSchema = z.enum([
   "spec_pills",
   "outro",
   "stage_3d",
+  "biomechanics_2d",
+  "macro_inspect",
 ]);
 export type SlideLayout = z.infer<typeof SlideLayoutSchema>;
 
@@ -270,6 +272,118 @@ export const NormalizedCropSchema = z
   });
 export type NormalizedCrop = z.infer<typeof NormalizedCropSchema>;
 
+export const BiomechanicsViewSchema = z.enum(["side_arm", "front_3_4"]);
+export type BiomechanicsView = z.infer<typeof BiomechanicsViewSchema>;
+
+export const BiomechanicsMuscleSchema = z.enum([
+  "tricep",
+  "lateral_delt",
+  "bicep",
+  "forearm",
+  "core",
+]);
+export type BiomechanicsMuscle = z.infer<typeof BiomechanicsMuscleSchema>;
+
+export const BiomechanicsKeyframeSchema = z
+  .object({
+    t: z.number().min(0).max(1),
+    shoulder_deg: z.number().min(-180).max(180),
+    elbow_deg: z.number().min(-30).max(160),
+    loop: z.boolean().optional(),
+  })
+  .strict();
+export type BiomechanicsKeyframe = z.infer<typeof BiomechanicsKeyframeSchema>;
+
+export const BiomechanicsCableSchema = z
+  .object({
+    pulley: z.tuple([z.number(), z.number()]),
+    attach: z.enum(["wrist_cuff", "hand"]).default("wrist_cuff"),
+  })
+  .strict();
+export type BiomechanicsCable = z.infer<typeof BiomechanicsCableSchema>;
+
+export const BiomechanicsStrapSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    length: z.number().min(20).max(300).optional(),
+  })
+  .strict();
+export type BiomechanicsStrap = z.infer<typeof BiomechanicsStrapSchema>;
+
+export const BiomechanicsTelemetryKindSchema = z.enum([
+  "wrist",
+  "advantage",
+  "info",
+]);
+export type BiomechanicsTelemetryKind = z.infer<
+  typeof BiomechanicsTelemetryKindSchema
+>;
+
+export const BiomechanicsTelemetryObjectSchema = z
+  .object({
+    wrist_badge: z.string().max(64).optional(),
+    advantage_badge: z.string().max(64).optional(),
+  })
+  .strict();
+export type BiomechanicsTelemetryObject = z.infer<
+  typeof BiomechanicsTelemetryObjectSchema
+>;
+
+export const BiomechanicsTelemetryEntrySchema = z.union([
+  z.string().min(1).max(64),
+  z
+    .object({
+      label: z.string().min(1).max(64),
+      kind: BiomechanicsTelemetryKindSchema.optional(),
+    })
+    .strict(),
+  BiomechanicsTelemetryObjectSchema,
+]);
+export type BiomechanicsTelemetryEntry = z.infer<
+  typeof BiomechanicsTelemetryEntrySchema
+>;
+
+export const BiomechanicsTelemetrySchema = z.union([
+  z.array(BiomechanicsTelemetryEntrySchema).max(2),
+  BiomechanicsTelemetryObjectSchema,
+]);
+export type BiomechanicsTelemetry = z.infer<typeof BiomechanicsTelemetrySchema>;
+
+export const Biomechanics2DConfigSchema = z
+  .object({
+    view: BiomechanicsViewSchema.default("side_arm"),
+    keyframes: z.array(BiomechanicsKeyframeSchema).max(32).default([]),
+    highlight_muscle: BiomechanicsMuscleSchema.default("tricep"),
+    highlight_color: z.string().min(3).max(40).optional(),
+    cable: BiomechanicsCableSchema.optional(),
+    dangling_strap: BiomechanicsStrapSchema.optional(),
+    telemetry: BiomechanicsTelemetrySchema.optional(),
+  })
+  .strict();
+export type Biomechanics2DConfig = z.infer<typeof Biomechanics2DConfigSchema>;
+
+export const MacroInspectItemSchema = z
+  .object({
+    image: z.string().min(1),
+    auto_trim_screenshot: z.boolean().optional(),
+    crop: NormalizedCropSchema.optional(),
+    title: z.string().min(1).max(56),
+    detail: z.string().min(1).max(110),
+    badge: z.string().max(40).optional(),
+  })
+  .strict();
+export type MacroInspectItem = z.infer<typeof MacroInspectItemSchema>;
+
+export const OutroSizingCardSchema = z
+  .object({
+    graphic: z.enum(["wrist_measure", "waist_measure", "none"]).default("wrist_measure"),
+    range_label: z.string().max(48).optional(),
+    range_value: z.string().max(48).optional(),
+    fit_note: z.string().max(80).optional(),
+  })
+  .strict();
+export type OutroSizingCard = z.infer<typeof OutroSizingCardSchema>;
+
 export const GridZoneSchema = z.enum([
   "top-left",
   "top-center",
@@ -425,7 +539,13 @@ const BaseSlideSchema = z
     highlight_zones: z.array(HighlightZoneItemSchema).max(16).optional(),
     props: z.array(Stage3DPropSchema).max(12).optional(),
     split_comparison: Stage3DSplitComparisonSchema.optional(),
-    // Concise optional slide-level copy fallbacks for stage_3d slides
+    // Optional 2D SVG anatomical biomechanics rig config (used when layout === "biomechanics_2d")
+    biomechanics_config: Biomechanics2DConfigSchema.optional(),
+    // Optional 2.5D macro detail inspection cards (used when layout === "macro_inspect")
+    macro_items: z.array(MacroInspectItemSchema).max(6).optional(),
+    // Optional clean native dark-mode outro sizing graphic config (used when layout === "outro")
+    outro_card: OutroSizingCardSchema.optional(),
+    // Concise optional slide-level copy fallbacks
     badge: z.string().max(40).optional(),
     h1: z.string().max(80).optional(),
     sub: z.string().max(110).optional(),
@@ -434,57 +554,98 @@ const BaseSlideSchema = z
   .strict()
   .superRefine((slide, ctx) => {
     const isStage3D = slide.type === "stage_3d" || slide.layout === "stage_3d";
+    const isBiomechanics2D = slide.layout === "biomechanics_2d";
+    const isMacroInspect = slide.layout === "macro_inspect";
+    const isOutro = slide.layout === "outro";
+
+    if (isMacroInspect && (!slide.macro_items || slide.macro_items.length === 0)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["macro_items"],
+        message: "macro_inspect layout requires at least 1 item in macro_items",
+      });
+    }
+
     const allowsImageless3D =
       isStage3D &&
       (Boolean(slide.split_comparison?.enabled) ||
         (slide.avatar !== undefined && slide.avatar !== "none"));
-    if (!allowsImageless3D && slide.image.trim().length === 0) {
+    const allowsImageless =
+      allowsImageless3D || isBiomechanics2D || isMacroInspect || isOutro;
+
+    if (!allowsImageless && slide.image.trim().length === 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["image"],
-        message: "image path is required unless stage_3d renders a wireframe avatar or split_comparison",
+        message:
+          "image path is required unless layout is biomechanics_2d, macro_inspect, outro, or stage_3d with an avatar or split_comparison",
       });
     }
   });
 
-function normalizeStage3DSlideInput(raw: unknown): unknown {
+function buildSharedCopyMapFromTopLevel(
+  obj: Record<string, unknown>,
+): Record<VariantKey, Record<string, unknown>> {
+  const sharedCopy: Record<string, unknown> = {};
+  if (typeof obj.badge === "string") sharedCopy.badge = obj.badge;
+  if (typeof obj.h1 === "string") sharedCopy.headline = obj.h1;
+  if (typeof obj.sub === "string") sharedCopy.subheadline = obj.sub;
+  return {
+    en_soft: { ...sharedCopy },
+    en_hard: { ...sharedCopy },
+    bm_soft: { ...sharedCopy },
+    bm_hard: { ...sharedCopy },
+  };
+}
+
+function normalizeSlideInput(raw: unknown): unknown {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return raw;
   }
   const obj = raw as Record<string, unknown>;
   const isStage3D = obj.type === "stage_3d" || obj.layout === "stage_3d";
-  if (!isStage3D) {
+  const isBiomechanics2D = obj.layout === "biomechanics_2d";
+  const isMacroInspect = obj.layout === "macro_inspect";
+  const isOutro = obj.layout === "outro";
+
+  if (!isStage3D && !isBiomechanics2D && !isMacroInspect && !isOutro) {
     return raw;
   }
 
-  const normalized: Record<string, unknown> = {
-    ...obj,
-    type: "stage_3d",
-    layout: obj.layout ?? "stage_3d",
-    image: typeof obj.image === "string" ? obj.image : "",
-    camera_preset: obj.camera_preset ?? DEFAULT_STAGE_3D_CAMERA_PRESET,
-    depth_strength: obj.depth_strength ?? DEFAULT_STAGE_3D_DEPTH_STRENGTH,
-    avatar: obj.avatar ?? DEFAULT_STAGE_3D_AVATAR,
-    avatar_position: obj.avatar_position ?? DEFAULT_STAGE_3D_AVATAR_POSITION,
-  };
+  const normalized: Record<string, unknown> = { ...obj };
+
+  if (isStage3D) {
+    normalized.type = "stage_3d";
+    normalized.layout = obj.layout ?? "stage_3d";
+    normalized.image = typeof obj.image === "string" ? obj.image : "";
+    normalized.camera_preset = obj.camera_preset ?? DEFAULT_STAGE_3D_CAMERA_PRESET;
+    normalized.depth_strength = obj.depth_strength ?? DEFAULT_STAGE_3D_DEPTH_STRENGTH;
+    normalized.avatar = obj.avatar ?? DEFAULT_STAGE_3D_AVATAR;
+    normalized.avatar_position = obj.avatar_position ?? DEFAULT_STAGE_3D_AVATAR_POSITION;
+  } else if (isBiomechanics2D || isMacroInspect) {
+    normalized.image = typeof obj.image === "string" ? obj.image : "";
+    if (obj.depth_layer === undefined) {
+      normalized.depth_layer = false;
+    }
+  } else if (isOutro) {
+    normalized.image = typeof obj.image === "string" ? obj.image : "";
+    if (
+      obj.depth_layer === undefined &&
+      typeof normalized.image === "string" &&
+      normalized.image.trim().length === 0
+    ) {
+      normalized.depth_layer = false;
+    }
+  }
 
   if (obj.copy === undefined) {
-    const sharedCopy: Record<string, unknown> = {};
-    if (typeof obj.badge === "string") sharedCopy.badge = obj.badge;
-    if (typeof obj.h1 === "string") sharedCopy.headline = obj.h1;
-    if (typeof obj.sub === "string") sharedCopy.subheadline = obj.sub;
-    normalized.copy = {
-      en_soft: { ...sharedCopy },
-      en_hard: { ...sharedCopy },
-      bm_soft: { ...sharedCopy },
-      bm_hard: { ...sharedCopy },
-    };
+    normalized.copy = buildSharedCopyMapFromTopLevel(obj);
   }
 
   return normalized;
 }
 
-export const SlideSchema = z.preprocess(normalizeStage3DSlideInput, BaseSlideSchema);
+export const SlideSchema = z.preprocess(normalizeSlideInput, BaseSlideSchema);
 export type SlideConfig = z.infer<typeof SlideSchema>;
 
 export type ResolvedStage3DConfig = {
@@ -651,11 +812,33 @@ export function isStage3DSlide(
 }
 
 /**
+ * Returns whether a slide is a 2D SVG anatomical biomechanics rig slide.
+ */
+export function isBiomechanics2DSlide(
+  slide: Pick<SlideConfig, "layout">,
+): boolean {
+  return slide.layout === "biomechanics_2d";
+}
+
+/**
+ * Returns whether a slide is a 2.5D macro detail inspection slide.
+ */
+export function isMacroInspectSlide(
+  slide: Pick<SlideConfig, "layout">,
+): boolean {
+  return slide.layout === "macro_inspect";
+}
+
+/**
  * Returns whether any slide requires BiRefNet foreground cutout generation.
  */
 export function projectNeedsCutouts(project: ProjectConfig): boolean {
   return project.slides.some(
-    (s) => (s.depth_layer || s.auto_studio) && s.image.trim().length > 0,
+    (s) =>
+      !isBiomechanics2DSlide(s) &&
+      !isMacroInspectSlide(s) &&
+      (s.depth_layer || s.auto_studio) &&
+      s.image.trim().length > 0,
   );
 }
 
@@ -672,14 +855,23 @@ export function projectNeedsDepthMaps(project: ProjectConfig): boolean {
 }
 
 /**
- * Returns whether any slide requests Python auto-prep (`auto_trim_screenshot` or normalized `crop`).
+ * Returns whether any slide or `macro_items` entry requests Python auto-prep
+ * (`auto_trim_screenshot` or normalized `crop`).
  */
 export function projectNeedsAssetPrep(project: ProjectConfig): boolean {
-  return project.slides.some(
-    (s) =>
+  return project.slides.some((s) => {
+    const slideNeedsPrep =
       (Boolean(s.auto_trim_screenshot) || Boolean(s.crop)) &&
-      s.image.trim().length > 0,
-  );
+      s.image.trim().length > 0;
+    if (slideNeedsPrep) return true;
+    return (
+      s.macro_items?.some(
+        (item) =>
+          (Boolean(item.auto_trim_screenshot) || Boolean(item.crop)) &&
+          item.image.trim().length > 0,
+      ) ?? false
+    );
+  });
 }
 
 /**

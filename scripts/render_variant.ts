@@ -254,23 +254,43 @@ export async function renderVariant(
     }
   }
 
+  const resolveSlideAssetPath = (imageRel: string, label: string): string => {
+    let absImage = path.resolve(projectDir, imageRel);
+    if (!fs.existsSync(absImage) && path.basename(projectDir) === "videos") {
+      const parentCandidate = path.resolve(projectDir, "..", imageRel);
+      if (fs.existsSync(parentCandidate)) {
+        absImage = parentCandidate;
+      }
+    }
+    if (!fs.existsSync(absImage)) {
+      throw new Error(`${label} image not found: ${absImage}`);
+    }
+    return absImage;
+  };
+
   for (let i = 0; i < resolvedProject.slides.length; i += 1) {
     const slide = resolvedProject.slides[i];
     const imageRel = slide.image.trim();
     if (imageRel.length > 0) {
-      let absImage = path.resolve(projectDir, imageRel);
-      if (!fs.existsSync(absImage) && path.basename(projectDir) === "videos") {
-        const parentCandidate = path.resolve(projectDir, "..", imageRel);
-        if (fs.existsSync(parentCandidate)) {
-          absImage = parentCandidate;
-        }
-      }
-      if (!fs.existsSync(absImage)) {
-        throw new Error(`Slide '${slide.id}' image not found: ${absImage}`);
-      }
+      const absImage = resolveSlideAssetPath(imageRel, `Slide '${slide.id}'`);
       const routePath = `/asset/${i}${path.extname(absImage)}`;
       routes.set(routePath, absImage);
       assetKeyToRoute.set(slide.image, routePath);
+    }
+
+    if (slide.macro_items && slide.macro_items.length > 0) {
+      for (let m = 0; m < slide.macro_items.length; m += 1) {
+        const item = slide.macro_items[m];
+        const mRel = item.image.trim();
+        if (mRel.length === 0 || assetKeyToRoute.has(item.image)) continue;
+        const absMacro = resolveSlideAssetPath(
+          mRel,
+          `Slide '${slide.id}' macro_items[${m}]`,
+        );
+        const macroRoute = `/asset/${i}-macro-${m}${path.extname(absMacro)}`;
+        routes.set(macroRoute, absMacro);
+        assetKeyToRoute.set(item.image, macroRoute);
+      }
     }
 
     if (opts.cutoutDir && (slide.depth_layer || slide.auto_studio || isStage3DSlide(slide))) {
