@@ -283,6 +283,13 @@ def prep_assets_for_project(
                 label=slide_label,
             )
 
+        model_rel = str(slide.get("model_glb") or "").strip()
+        if model_rel:
+            model_src = resolve_slide_image_path(proj_file, model_rel)
+            model_dest_name = f"{idx:02d}-model-{model_src.name}"
+            shutil.copy2(model_src, assets_dir / model_dest_name)
+            slide["model_glb"] = f"assets/{model_dest_name}"
+
         macro_items = slide.get("macro_items")
         if isinstance(macro_items, list):
             for m_idx, item in enumerate(macro_items):

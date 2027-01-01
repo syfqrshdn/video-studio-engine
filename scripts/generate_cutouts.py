@@ -158,6 +158,8 @@ def generate_cutouts_for_project(
     for slide in slides:
         if slide.get("layout") in ("biomechanics_2d", "macro_inspect"):
             continue
+        if str(slide.get("model_glb") or "").strip():
+            continue
         if not (slide.get("depth_layer", True) or slide.get("auto_studio", False)):
             continue
         img_rel = str(slide.get("image") or "").strip()

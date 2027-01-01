@@ -22,6 +22,7 @@ import {
   type AvatarTransform,
 } from "../../3d/avatars";
 import { computeStage3DCameraPose } from "../../3d/cameraPresets";
+import { GlbProductModel } from "../../3d/GlbProductModel";
 import {
   HIGHLIGHT_ALIGNED_COLOR,
   HIGHLIGHT_STRAIN_COLOR,
@@ -62,6 +63,7 @@ export type Stage3DSlideProps = {
   readonly imageUrl?: string;
   readonly cutoutUrl?: string;
   readonly depthMapUrl?: string;
+  readonly modelUrl?: string;
 };
 
 const PLANE_WIDTH = 2.025;
@@ -167,6 +169,22 @@ const Stage3DCameraRig: React.FC<{
     pose.target[1],
     pose.target[2],
   ]);
+
+  return null;
+};
+
+const GlbToneMappingRig: React.FC<{
+  readonly enabled: boolean;
+}> = ({ enabled }) => {
+  const { gl, invalidate } = useThree();
+
+  useLayoutEffect(() => {
+    gl.toneMapping = enabled
+      ? THREE.ACESFilmicToneMapping
+      : THREE.NoToneMapping;
+    gl.toneMappingExposure = enabled ? 1.12 : 1.0;
+    invalidate();
+  }, [gl, enabled, invalidate]);
 
   return null;
 };
@@ -348,6 +366,7 @@ export const Stage3DSlide: React.FC<Stage3DSlideProps> = ({
   imageUrl,
   cutoutUrl,
   depthMapUrl,
+  modelUrl,
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -411,7 +430,8 @@ export const Stage3DSlide: React.FC<Stage3DSlideProps> = ({
     [],
   );
 
-  const hasProductPlane = !splitCfg && Boolean(cutoutUrl ?? imageUrl);
+  const hasGlbModel = !splitCfg && Boolean(modelUrl);
+  const hasProductPlane = !splitCfg && !hasGlbModel && Boolean(cutoutUrl ?? imageUrl);
 
   return (
     <AbsoluteFill
@@ -420,7 +440,7 @@ export const Stage3DSlide: React.FC<Stage3DSlideProps> = ({
         overflow: "hidden",
       }}
     >
-      {/* 2.5D Depth-Mesh + Universal Wireframe Rig WebGL Stage */}
+      {/* 2.5D Depth-Mesh / Universal .glb Product Model + Wireframe Rig WebGL Stage */}
       <ThreeCanvas
         width={CANVAS_WIDTH}
         height={CANVAS_HEIGHT}
@@ -430,7 +450,9 @@ export const Stage3DSlide: React.FC<Stage3DSlideProps> = ({
           antialias: true,
           alpha: true,
           powerPreference: "high-performance",
-          toneMapping: THREE.NoToneMapping,
+          toneMapping: hasGlbModel
+            ? THREE.ACESFilmicToneMapping
+            : THREE.NoToneMapping,
         }}
         style={{
           position: "absolute",
@@ -439,20 +461,45 @@ export const Stage3DSlide: React.FC<Stage3DSlideProps> = ({
           height: CANVAS_HEIGHT,
         }}
       >
+        <GlbToneMappingRig enabled={hasGlbModel} />
         <Stage3DCameraRig
           preset={stageCfg.camera_preset}
           progress={progress}
           distanceScale={splitCfg ? 1.18 : 1}
         />
 
-        {/* Soft neutral lighting preserving 100% real product textures & colors */}
-        <ambientLight intensity={1.9} />
-        <directionalLight position={[2.2, 3.0, 4.5]} intensity={0.65} />
-        <directionalLight
-          position={[-2.6, -1.2, 2.4]}
-          intensity={0.35}
-          color="#E2E8F0"
-        />
+        {hasGlbModel ? (
+          <>
+            {/* Balanced 3-point studio directional lighting for PBR/metallic .glb product models */}
+            <ambientLight intensity={0.45} />
+            <directionalLight
+              position={[3.2, 4.2, 4.6]}
+              intensity={2.2}
+              color="#FFFDF8"
+            />
+            <directionalLight
+              position={[-3.4, 1.6, 2.8]}
+              intensity={1.1}
+              color="#DCE8F8"
+            />
+            <directionalLight
+              position={[0.4, 2.8, -4.2]}
+              intensity={1.65}
+              color="#F8FAFC"
+            />
+          </>
+        ) : (
+          <>
+            {/* Soft neutral lighting preserving 100% real product textures & colors */}
+            <ambientLight intensity={1.9} />
+            <directionalLight position={[2.2, 3.0, 4.5]} intensity={0.65} />
+            <directionalLight
+              position={[-2.6, -1.2, 2.4]}
+              intensity={0.35}
+              color="#E2E8F0"
+            />
+          </>
+        )}
 
         {splitCfg ? (
           <group>
@@ -501,7 +548,13 @@ export const Stage3DSlide: React.FC<Stage3DSlideProps> = ({
               />
             ) : null}
 
-            {hasProductPlane ? (
+            {hasGlbModel && modelUrl ? (
+              <GlbProductModel
+                url={modelUrl}
+                progress={progress}
+                config={slide.model_config}
+              />
+            ) : hasProductPlane ? (
               <DepthMeshProductPlane
                 imageUrl={imageUrl}
                 cutoutUrl={cutoutUrl}

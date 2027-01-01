@@ -84,6 +84,8 @@ function guessMimeType(filePath: string): string {
   if (ext === ".webp") return "image/webp";
   if (ext === ".svg") return "image/svg+xml";
   if (ext === ".wav") return "audio/wav";
+  if (ext === ".glb") return "model/gltf-binary";
+  if (ext === ".gltf") return "model/gltf+json";
   return "application/octet-stream";
 }
 
@@ -254,18 +256,18 @@ export async function renderVariant(
     }
   }
 
-  const resolveSlideAssetPath = (imageRel: string, label: string): string => {
-    let absImage = path.resolve(projectDir, imageRel);
-    if (!fs.existsSync(absImage) && path.basename(projectDir) === "videos") {
-      const parentCandidate = path.resolve(projectDir, "..", imageRel);
+  const resolveSlideAssetPath = (assetRel: string, label: string): string => {
+    let absAsset = path.resolve(projectDir, assetRel);
+    if (!fs.existsSync(absAsset) && path.basename(projectDir) === "videos") {
+      const parentCandidate = path.resolve(projectDir, "..", assetRel);
       if (fs.existsSync(parentCandidate)) {
-        absImage = parentCandidate;
+        absAsset = parentCandidate;
       }
     }
-    if (!fs.existsSync(absImage)) {
-      throw new Error(`${label} image not found: ${absImage}`);
+    if (!fs.existsSync(absAsset)) {
+      throw new Error(`${label} asset not found: ${absAsset}`);
     }
-    return absImage;
+    return absAsset;
   };
 
   for (let i = 0; i < resolvedProject.slides.length; i += 1) {
@@ -276,6 +278,17 @@ export async function renderVariant(
       const routePath = `/asset/${i}${path.extname(absImage)}`;
       routes.set(routePath, absImage);
       assetKeyToRoute.set(slide.image, routePath);
+    }
+
+    const modelRel = slide.model_glb?.trim() ?? "";
+    if (modelRel.length > 0 && slide.model_glb && !assetKeyToRoute.has(slide.model_glb)) {
+      const absModel = resolveSlideAssetPath(
+        modelRel,
+        `Slide '${slide.id}' model_glb`,
+      );
+      const modelRoute = `/asset/${i}-model${path.extname(absModel)}`;
+      routes.set(modelRoute, absModel);
+      assetKeyToRoute.set(slide.model_glb, modelRoute);
     }
 
     if (slide.macro_items && slide.macro_items.length > 0) {
@@ -293,7 +306,13 @@ export async function renderVariant(
       }
     }
 
-    if (opts.cutoutDir && (slide.depth_layer || slide.auto_studio || isStage3DSlide(slide))) {
+    const hasModelGlb = modelRel.length > 0;
+
+    if (
+      opts.cutoutDir &&
+      !hasModelGlb &&
+      (slide.depth_layer || slide.auto_studio || isStage3DSlide(slide))
+    ) {
       const cutoutName = manifest[slide.id] ?? `${slide.id}.png`;
       const absCutout = path.join(path.resolve(opts.cutoutDir), cutoutName);
       if (fs.existsSync(absCutout)) {
@@ -303,7 +322,7 @@ export async function renderVariant(
       }
     }
 
-    if (opts.depthDir && isStage3DSlide(slide)) {
+    if (opts.depthDir && !hasModelGlb && isStage3DSlide(slide)) {
       const depthName = depthManifest[slide.id] ?? `${slide.id}.png`;
       const absDepth = path.join(path.resolve(opts.depthDir), depthName);
       if (fs.existsSync(absDepth)) {
