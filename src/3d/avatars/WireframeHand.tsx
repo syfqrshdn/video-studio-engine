@@ -2,16 +2,26 @@ import "@react-three/fiber";
 import type React from "react";
 import type { Stage3DAvatarPosition } from "../../schema/projectSchema";
 import {
+  DEFAULT_RIG_POSE,
+  degToRad,
+  type ResolvedHighlight,
+  type ResolvedRigPose,
+} from "../rigKinematics";
+import {
   AVATAR_ACCENT_EDGE,
   AVATAR_SUBTLE_EDGE,
   WireframePart,
   resolveAvatarTransform,
+  type AvatarTransform,
 } from "./wireframeMaterials";
 
 export type WireframeHandProps = {
   readonly avatarPosition: Stage3DAvatarPosition;
   readonly progress: number;
   readonly accentColor?: string;
+  readonly pose?: ResolvedRigPose;
+  readonly highlightMap?: Record<string, ResolvedHighlight>;
+  readonly transformOverride?: AvatarTransform;
 };
 
 type FingerSpec = {
@@ -32,26 +42,43 @@ const FINGERS: readonly FingerSpec[] = [
 
 /**
  * Stylized articulated human hand pose rendered in matte charcoal (`#121316`)
- * with glowing wireframe edges (`#E63946` / `#94A3B8`) to cradle or stage
- * smaller accessories, hardware components, and handheld products.
+ * with glowing wireframe edges (`#E63946` / `#94A3B8`) responding to JSON
+ * `rig_keyframes` (wrist flexion/rotation) and `highlight_zones` (`wrist`, `forearm`).
  */
 export const WireframeHand: React.FC<WireframeHandProps> = ({
   avatarPosition,
   progress,
   accentColor = AVATAR_ACCENT_EDGE,
+  pose = DEFAULT_RIG_POSE,
+  highlightMap,
+  transformOverride,
 }) => {
-  const { position, rotation, scale } = resolveAvatarTransform(
-    "wireframe_hand",
-    avatarPosition,
-    progress,
-  );
+  const transform =
+    transformOverride ??
+    resolveAvatarTransform("wireframe_hand", avatarPosition, progress);
   const holdingCurlBoost = avatarPosition === "holding" ? 0.18 : 0;
+
+  // Allow wristR (or wristL) keyframe rotations to articulate hand pose cleanly
+  const wristRot =
+    pose.wristR[0] !== 0 || pose.wristR[1] !== 0 || pose.wristR[2] !== 0
+      ? pose.wristR
+      : pose.wristL;
+  const wristHl = highlightMap?.wristR ?? highlightMap?.wristL;
+  const forearmHl = highlightMap?.forearmR ?? highlightMap?.forearmL;
 
   return (
     <group
-      position={[position[0], position[1], position[2]]}
-      rotation={[rotation[0], rotation[1], rotation[2]]}
-      scale={scale}
+      position={[
+        transform.position[0],
+        transform.position[1],
+        transform.position[2],
+      ]}
+      rotation={[
+        transform.rotation[0] + degToRad(wristRot[0]),
+        transform.rotation[1] + degToRad(wristRot[1]),
+        transform.rotation[2] + degToRad(wristRot[2]),
+      ]}
+      scale={transform.scale}
     >
       {/* Lower Forearm / Wrist Stem */}
       <WireframePart
@@ -59,6 +86,7 @@ export const WireframeHand: React.FC<WireframeHandProps> = ({
         rotation={[0.08, 0, 0]}
         edgeColor={AVATAR_SUBTLE_EDGE}
         edgeOpacity={0.58}
+        highlight={forearmHl}
       >
         <cylinderGeometry args={[0.28, 0.34, 0.9, 12, 4]} />
       </WireframePart>
@@ -69,6 +97,7 @@ export const WireframeHand: React.FC<WireframeHandProps> = ({
         rotation={[Math.PI / 2 + 0.08, 0, 0]}
         edgeColor={accentColor}
         edgeOpacity={0.9}
+        highlight={wristHl}
       >
         <torusGeometry args={[0.31, 0.024, 6, 20]} />
       </WireframePart>
@@ -78,6 +107,7 @@ export const WireframeHand: React.FC<WireframeHandProps> = ({
         position={[0, 0.1, 0]}
         edgeColor={AVATAR_SUBTLE_EDGE}
         edgeOpacity={0.72}
+        highlight={wristHl}
       >
         <boxGeometry args={[0.92, 0.86, 0.24, 4, 4, 2]} />
       </WireframePart>
@@ -152,7 +182,10 @@ export const WireframeHand: React.FC<WireframeHandProps> = ({
         >
           <cylinderGeometry args={[0.075, 0.088, 0.34, 8, 2]} />
         </WireframePart>
-        <group position={[0, 0.34, 0]} rotation={[0.38 + holdingCurlBoost * 0.6, 0, -0.18]}>
+        <group
+          position={[0, 0.34, 0]}
+          rotation={[0.38 + holdingCurlBoost * 0.6, 0, -0.18]}
+        >
           <WireframePart
             position={[0, 0.14, 0]}
             edgeColor={accentColor}

@@ -158,9 +158,15 @@ def generate_cutouts_for_project(
     for slide in slides:
         if not (slide.get("depth_layer", True) or slide.get("auto_studio", False)):
             continue
+        img_rel = str(slide.get("image") or "").strip()
+        if not img_rel:
+            continue
         slide_id = str(slide["id"])
-        img_rel = str(slide["image"])
         img_path = (proj_dir / img_rel).resolve()
+        if not img_path.is_file() and proj_dir.name == "videos":
+            parent_img = (proj_dir.parent / img_rel).resolve()
+            if parent_img.is_file():
+                img_path = parent_img
         depth_cfg = slide.get("depth_config") or {}
         feather = float(depth_cfg.get("cutout_feather", 1.5))
         targets.append((slide_id, img_path, feather))

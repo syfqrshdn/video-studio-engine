@@ -8,6 +8,11 @@ on:
         required: false
         type: string
         default: ""
+      video_config:
+        description: "Optional video config JSON path inside vault (e.g. products/<slug>/videos/01-cuff-mode.json). Defaults to products/<slug>/project.json."
+        required: false
+        type: string
+        default: ""
       render_mode_override:
         description: "Optional render mode override ('draft' or 'final')"
         required: false
@@ -29,9 +34,13 @@ jobs:
     outputs:
       should_run: ${{ steps.inspect.outputs.should_run }}
       product_slug: ${{ steps.inspect.outputs.product_slug }}
+      video_config_rel: ${{ steps.inspect.outputs.video_config_rel }}
+      video_name: ${{ steps.inspect.outputs.video_name }}
       render_mode: ${{ steps.inspect.outputs.render_mode }}
+      needs_prep: ${{ steps.inspect.outputs.needs_prep }}
       needs_cutouts: ${{ steps.inspect.outputs.needs_cutouts }}
       needs_depth_maps: ${{ steps.inspect.outputs.needs_depth_maps }}
+      hook_count: ${{ steps.inspect.outputs.hook_count }}
       variants: ${{ steps.inspect.outputs.variants }}
       image_hash: ${{ steps.inspect.outputs.image_hash }}
       depth_image_hash: ${{ steps.inspect.outputs.depth_image_hash }}
@@ -69,28 +78,49 @@ jobs:
             npm install --no-audit --no-fund
           fi
 
-      - name: Detect product, validate project.json & compute variant matrix
+      - name: Detect product, validate config & compute variant/hook matrix
         id: inspect
         env:
           INPUT_SLUG: ${{ inputs.product_slug }}
+          INPUT_VIDEO_CONFIG: ${{ inputs.video_config }}
           MODE_OVERRIDE: ${{ inputs.render_mode_override }}
         run: |
+          VIDEO_CFG_REL="${INPUT_VIDEO_CONFIG}"
           SLUG="${INPUT_SLUG}"
-          if [ -z "${SLUG}" ]; then
-            CHANGED=$(git -C vault diff --name-only HEAD~1 HEAD 2>/dev/null || true)
-            SLUG=$(echo "${CHANGED}" | grep -E '^products/[^/]+/' | head -n 1 | cut -d'/' -f2 || true)
+
+          if [ -n "${VIDEO_CFG_REL}" ]; then
+            VIDEO_CFG_REL="${VIDEO_CFG_REL#./}"
+            if [ -z "${SLUG}" ]; then
+              SLUG=$(echo "${VIDEO_CFG_REL}" | grep -E '^products/[^/]+/' | cut -d'/' -f2 || true)
+            fi
+          else
+            if [ -z "${SLUG}" ]; then
+              CHANGED=$(git -C vault diff --name-only HEAD~1 HEAD 2>/dev/null || true)
+              CHANGED_VIDEO=$(echo "${CHANGED}" | grep -E '^products/[^/]+/videos/[^/]+\.json$' | head -n 1 || true)
+              if [ -n "${CHANGED_VIDEO}" ] && [ -f "$(pwd)/vault/${CHANGED_VIDEO}" ]; then
+                VIDEO_CFG_REL="${CHANGED_VIDEO}"
+                SLUG=$(echo "${CHANGED_VIDEO}" | cut -d'/' -f2 || true)
+              else
+                SLUG=$(echo "${CHANGED}" | grep -E '^products/[^/]+/' | head -n 1 | cut -d'/' -f2 || true)
+              fi
+            fi
+            if [ -n "${SLUG}" ] && [ -z "${VIDEO_CFG_REL}" ]; then
+              VIDEO_CFG_REL="products/${SLUG}/project.json"
+            fi
           fi
 
-          if [ -z "${SLUG}" ]; then
+          if [ -z "${VIDEO_CFG_REL}" ]; then
             echo "No changed products/<slug>/ files detected — skipping cleanly."
             echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "needs_prep=false" >> "$GITHUB_OUTPUT"
             echo "needs_cutouts=false" >> "$GITHUB_OUTPUT"
             echo "needs_depth_maps=false" >> "$GITHUB_OUTPUT"
+            echo "hook_count=0" >> "$GITHUB_OUTPUT"
             echo "variants=[]" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          PROJECT_JSON="$(pwd)/vault/products/${SLUG}/project.json"
+          PROJECT_JSON="$(pwd)/vault/${VIDEO_CFG_REL}"
           if [ ! -f "${PROJECT_JSON}" ]; then
             echo "Error: Expected ${PROJECT_JSON} not found."
             exit 1
@@ -103,7 +133,9 @@ jobs:
             import path from "node:path";
             import {
               expandRenderTargets,
+              extractProjectHooks,
               isStage3DSlide,
+              projectNeedsAssetPrep,
               projectNeedsCutouts,
               projectNeedsDepthMaps,
               resolveRenderSpecs,
@@ -111,7 +143,8 @@ jobs:
             } from "./src/schema/projectSchema";
 
             const projectFile = process.argv[1];
-            const modeOverrideRaw = (process.argv[2] || "").trim();
+            const videoConfigRel = process.argv[2];
+            const modeOverrideRaw = (process.argv[3] || "").trim();
             const modeOverride =
               modeOverrideRaw === "draft" || modeOverrideRaw === "final"
                 ? modeOverrideRaw
@@ -120,21 +153,39 @@ jobs:
             const project = validateProjectJson(JSON.parse(fs.readFileSync(projectFile, "utf-8")));
             const specs = resolveRenderSpecs(project, modeOverride);
             const variants = expandRenderTargets(project.render_targets);
+            const needsPrep = projectNeedsAssetPrep(project);
             const needsCutouts = projectNeedsCutouts(project);
             const needsDepthMaps = projectNeedsDepthMaps(project);
+            const hooks = extractProjectHooks(project);
+
+            const cfgBase = path.basename(videoConfigRel, ".json");
+            const videoName = cfgBase === "project" ? project.product_slug : cfgBase;
 
             const hasher = crypto.createHash("sha256");
             const depthHasher = crypto.createHash("sha256");
             const prodDir = path.dirname(projectFile);
+            const resolveImg = (rel: string): string | null => {
+              const trimmed = rel.trim();
+              if (!trimmed) return null;
+              const direct = path.resolve(prodDir, trimmed);
+              if (fs.existsSync(direct)) return direct;
+              if (path.basename(prodDir) === "videos") {
+                const parent = path.resolve(prodDir, "..", trimmed);
+                if (fs.existsSync(parent)) return parent;
+              }
+              return null;
+            };
+
             for (const s of project.slides) {
-              const p = path.resolve(prodDir, s.image);
-              const bytes = fs.existsSync(p) ? fs.readFileSync(p) : null;
-              if (s.depth_layer || s.auto_studio) {
-                hasher.update(`${s.id}:${s.depth_config.cutout_feather}:`);
+              const p = resolveImg(s.image);
+              const bytes = p ? fs.readFileSync(p) : null;
+              const prepKey = `trim=${Boolean(s.auto_trim_screenshot)}|crop=${JSON.stringify(s.crop ?? null)}`;
+              if ((s.depth_layer || s.auto_studio) && s.image.trim().length > 0) {
+                hasher.update(`${s.id}:${s.depth_config.cutout_feather}:${prepKey}:`);
                 if (bytes) hasher.update(bytes);
               }
-              if (isStage3DSlide(s)) {
-                depthHasher.update(`${s.id}:depth-v2-small:`);
+              if (isStage3DSlide(s) && s.image.trim().length > 0 && !s.split_comparison?.enabled) {
+                depthHasher.update(`${s.id}:depth-v2-small:${prepKey}:`);
                 if (bytes) depthHasher.update(bytes);
               }
             }
@@ -144,22 +195,71 @@ jobs:
             const out = process.env.GITHUB_OUTPUT!;
             fs.appendFileSync(out, `should_run=true\n`);
             fs.appendFileSync(out, `product_slug=${project.product_slug}\n`);
+            fs.appendFileSync(out, `video_config_rel=${videoConfigRel}\n`);
+            fs.appendFileSync(out, `video_name=${videoName}\n`);
             fs.appendFileSync(out, `render_mode=${specs.mode}\n`);
+            fs.appendFileSync(out, `needs_prep=${needsPrep}\n`);
             fs.appendFileSync(out, `needs_cutouts=${needsCutouts}\n`);
             fs.appendFileSync(out, `needs_depth_maps=${needsDepthMaps}\n`);
+            fs.appendFileSync(out, `hook_count=${hooks.length}\n`);
             fs.appendFileSync(out, `variants=${JSON.stringify(variants)}\n`);
             fs.appendFileSync(out, `image_hash=${imgHash}\n`);
             fs.appendFileSync(out, `depth_image_hash=${depthImgHash}\n`);
             fs.appendFileSync(
               out,
-              `summary_md=Theme: ${project.theme} | Motion: ${project.motion_preset} | Closing: ${project.closing_style} | ${specs.width}x${specs.height}@${specs.fps}fps\n`,
+              `summary_md=Video: ${videoName} | Theme: ${project.theme} | Motion: ${project.motion_preset} | Closing: ${project.closing_style} | Hooks: ${Math.max(1, hooks.length)} | ${specs.width}x${specs.height}@${specs.fps}fps\n`,
             );
-          ' "${PROJECT_JSON}" "${MODE_OVERRIDE}"
+          ' "${PROJECT_JSON}" "${VIDEO_CFG_REL}" "${MODE_OVERRIDE}"
+
+  prep:
+    name: Auto-Prep Screenshots & Crops (${{ needs.detect.outputs.video_name }})
+    needs: detect
+    if: needs.detect.outputs.should_run == 'true' && needs.detect.outputs.needs_prep == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout Product Vault
+        uses: actions/checkout@v4
+        with:
+          path: vault
+
+      - name: Checkout video-studio-engine
+        uses: actions/checkout@v4
+        with:
+          repository: syfqrshdn/video-studio-engine
+          ref: ${{ inputs.engine_ref || 'v1' }}
+          path: engine
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Pillow for asset auto-prep
+        run: pip install --quiet Pillow
+
+      - name: Run auto-trim screenshot cleaner & normalized macro cropper
+        run: |
+          python3 engine/scripts/prep_assets.py \
+            --project "vault/${{ needs.detect.outputs.video_config_rel }}" \
+            --out-dir "out/prepared"
+
+      - name: Upload temporary prepared assets artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: prepared-${{ needs.detect.outputs.product_slug }}
+          path: out/prepared
+          retention-days: 1
 
   cutouts:
     name: BiRefNet Cutouts (${{ needs.detect.outputs.product_slug }})
-    needs: detect
-    if: needs.detect.outputs.should_run == 'true' && needs.detect.outputs.needs_cutouts == 'true'
+    needs: [detect, prep]
+    if: >-
+      always() &&
+      needs.detect.outputs.should_run == 'true' &&
+      needs.detect.outputs.needs_cutouts == 'true' &&
+      (needs.prep.result == 'success' || needs.prep.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -175,6 +275,13 @@ jobs:
           repository: syfqrshdn/video-studio-engine
           ref: ${{ inputs.engine_ref || 'v1' }}
           path: engine
+
+      - name: Download prepared assets (when auto-prep ran)
+        if: needs.detect.outputs.needs_prep == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: prepared-${{ needs.detect.outputs.product_slug }}
+          path: out/prepared
 
       - name: Setup Python 3.11
         uses: actions/setup-python@v5
@@ -202,8 +309,12 @@ jobs:
 
       - name: Generate MIT-licensed BiRefNet depth cutouts
         run: |
+          PROJECT_PATH="vault/${{ needs.detect.outputs.video_config_rel }}"
+          if [ -f "out/prepared/project.json" ]; then
+            PROJECT_PATH="out/prepared/project.json"
+          fi
           python3 engine/scripts/generate_cutouts.py \
-            --project "vault/products/${{ needs.detect.outputs.product_slug }}/project.json" \
+            --project "${PROJECT_PATH}" \
             --cache-dir ".cache/cutouts" \
             --out-dir "out/cutouts"
 
@@ -216,8 +327,12 @@ jobs:
 
   depth_maps:
     name: Depth Anything V2 Maps (${{ needs.detect.outputs.product_slug }})
-    needs: detect
-    if: needs.detect.outputs.should_run == 'true' && needs.detect.outputs.needs_depth_maps == 'true'
+    needs: [detect, prep]
+    if: >-
+      always() &&
+      needs.detect.outputs.should_run == 'true' &&
+      needs.detect.outputs.needs_depth_maps == 'true' &&
+      (needs.prep.result == 'success' || needs.prep.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -233,6 +348,13 @@ jobs:
           repository: syfqrshdn/video-studio-engine
           ref: ${{ inputs.engine_ref || 'v1' }}
           path: engine
+
+      - name: Download prepared assets (when auto-prep ran)
+        if: needs.detect.outputs.needs_prep == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: prepared-${{ needs.detect.outputs.product_slug }}
+          path: out/prepared
 
       - name: Setup Python 3.11
         uses: actions/setup-python@v5
@@ -262,8 +384,12 @@ jobs:
 
       - name: Generate Depth Anything V2 Small maps for stage_3d slides
         run: |
+          PROJECT_PATH="vault/${{ needs.detect.outputs.video_config_rel }}"
+          if [ -f "out/prepared/project.json" ]; then
+            PROJECT_PATH="out/prepared/project.json"
+          fi
           python3 engine/scripts/generate_depth_maps.py \
-            --project "vault/products/${{ needs.detect.outputs.product_slug }}/project.json" \
+            --project "${PROJECT_PATH}" \
             --cache-dir ".cache/depth_maps" \
             --out-dir "out/depth_maps"
 
@@ -276,10 +402,11 @@ jobs:
 
   render:
     name: Render ${{ matrix.variant }} (${{ needs.detect.outputs.render_mode }})
-    needs: [detect, cutouts, depth_maps]
+    needs: [detect, prep, cutouts, depth_maps]
     if: >-
       always() &&
       needs.detect.outputs.should_run == 'true' &&
+      (needs.prep.result == 'success' || needs.prep.result == 'skipped') &&
       (needs.cutouts.result == 'success' || needs.cutouts.result == 'skipped') &&
       (needs.depth_maps.result == 'success' || needs.depth_maps.result == 'skipped')
     runs-on: ubuntu-latest
@@ -334,6 +461,13 @@ jobs:
             sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
           fi
 
+      - name: Download prepared assets (when auto-prep ran)
+        if: needs.detect.outputs.needs_prep == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: prepared-${{ needs.detect.outputs.product_slug }}
+          path: out/prepared
+
       - name: Download BiRefNet cutouts
         if: needs.detect.outputs.needs_cutouts == 'true'
         uses: actions/download-artifact@v4
@@ -348,12 +482,21 @@ jobs:
           name: depth-maps-${{ needs.detect.outputs.product_slug }}
           path: out/depth_maps
 
-      - name: Render & master variant MP4 (-14 LUFS, H.264 High yuv420p)
+      - name: Render & master variant MP4(s) (-14 LUFS, H.264 High yuv420p)
         run: |
           SLUG="${{ needs.detect.outputs.product_slug }}"
+          VIDEO_NAME="${{ needs.detect.outputs.video_name }}"
+          VIDEO_CFG_REL="${{ needs.detect.outputs.video_config_rel }}"
           MODE="${{ needs.detect.outputs.render_mode }}"
           VARIANT="${{ matrix.variant }}"
-          OUT_FILE="$(pwd)/out/${SLUG}__${VARIANT}__${MODE}.mp4"
+          HOOK_COUNT="${{ needs.detect.outputs.hook_count }}"
+
+          mkdir -p "$(pwd)/out/videos"
+          PROJECT_PATH="$(pwd)/vault/${VIDEO_CFG_REL}"
+          if [ -f "$(pwd)/out/prepared/project.json" ]; then
+            PROJECT_PATH="$(pwd)/out/prepared/project.json"
+          fi
+
           CUTOUT_ARG=()
           if [ -d "$(pwd)/out/cutouts" ]; then
             CUTOUT_ARG=(--cutout-dir "$(pwd)/out/cutouts")
@@ -362,21 +505,52 @@ jobs:
           if [ -d "$(pwd)/out/depth_maps" ]; then
             DEPTH_ARG=(--depth-dir "$(pwd)/out/depth_maps")
           fi
-          cd engine
-          npx tsx scripts/render_variant.ts \
-            --project "$(pwd)/../vault/products/${SLUG}/project.json" \
-            --variant "${VARIANT}" \
-            --mode "${MODE}" \
-            --gl angle \
-            "${CUTOUT_ARG[@]}" \
-            "${DEPTH_ARG[@]}" \
-            --out "${OUT_FILE}"
 
-      - name: Upload raw MP4 artifact
+          if [ "${VIDEO_NAME}" = "${SLUG}" ]; then
+            BASE_PREFIX="${SLUG}__${VARIANT}__${MODE}"
+          else
+            BASE_PREFIX="${VIDEO_NAME}__${VARIANT}__${MODE}"
+          fi
+
+          OUT_DIR="$(pwd)/out/videos"
+          cd engine
+
+          if [ "${HOOK_COUNT}" -gt 1 ]; then
+            for HOOK_IDX in $(seq 0 $((HOOK_COUNT - 1))); do
+              HOOK_NUM=$((HOOK_IDX + 1))
+              OUT_FILE="${OUT_DIR}/${BASE_PREFIX}-hook${HOOK_NUM}.mp4"
+              npx tsx scripts/render_variant.ts \
+                --project "${PROJECT_PATH}" \
+                --variant "${VARIANT}" \
+                --mode "${MODE}" \
+                --gl angle \
+                --hook-index "${HOOK_IDX}" \
+                "${CUTOUT_ARG[@]}" \
+                "${DEPTH_ARG[@]}" \
+                --out "${OUT_FILE}"
+            done
+          else
+            HOOK_ARG=()
+            if [ "${HOOK_COUNT}" -eq 1 ]; then
+              HOOK_ARG=(--hook-index 0)
+            fi
+            OUT_FILE="${OUT_DIR}/${BASE_PREFIX}.mp4"
+            npx tsx scripts/render_variant.ts \
+              --project "${PROJECT_PATH}" \
+              --variant "${VARIANT}" \
+              --mode "${MODE}" \
+              --gl angle \
+              "${HOOK_ARG[@]}" \
+              "${CUTOUT_ARG[@]}" \
+              "${DEPTH_ARG[@]}" \
+              --out "${OUT_FILE}"
+          fi
+
+      - name: Upload raw MP4 artifact(s)
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ needs.detect.outputs.product_slug }}__${{ matrix.variant }}__${{ needs.detect.outputs.render_mode }}.mp4
-          path: out/${{ needs.detect.outputs.product_slug }}__${{ matrix.variant }}__${{ needs.detect.outputs.render_mode }}.mp4
+          name: rendered-${{ needs.detect.outputs.video_name }}-${{ matrix.variant }}
+          path: out/videos/*.mp4
           retention-days: 7
 
   release:
@@ -392,7 +566,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: rendered
-          pattern: "${{ needs.detect.outputs.product_slug }}__*.mp4"
+          pattern: "rendered-${{ needs.detect.outputs.video_name }}-*"
           merge-multiple: true
 
       - name: Publish GitHub Release with direct raw MP4 attachments
@@ -400,13 +574,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           SLUG="${{ needs.detect.outputs.product_slug }}"
+          VIDEO_NAME="${{ needs.detect.outputs.video_name }}"
           MODE="${{ needs.detect.outputs.render_mode }}"
-          TAG="${SLUG}-${MODE}-${{ github.run_number }}"
-          TITLE="${SLUG} (${MODE}) #${{ github.run_number }}"
+          TAG="${VIDEO_NAME}-${MODE}-${{ github.run_number }}"
+          TITLE="${VIDEO_NAME} (${MODE}) #${{ github.run_number }}"
           NOTES=$(cat <<EOF
-          ## ${SLUG} — ${MODE} Render (#${{ github.run_number }})
+          ## ${VIDEO_NAME} (${SLUG}) — ${MODE} Render (#${{ github.run_number }})
 
           - **Settings:** ${{ needs.detect.outputs.summary_md }}
+          - **Config:** \`${{ needs.detect.outputs.video_config_rel }}\`
           - **Engine Ref:** \`${{ inputs.engine_ref || 'v1' }}\`
           - **Encoding:** H.264 High \`yuv420p\` \`+faststart\`, mastered to \`-14 LUFS\` / \`-1.0 dBTP\`
           - **iPhone Download:** Tap any raw \`.mp4\` below to save directly to Files / Photos (no ZIP).

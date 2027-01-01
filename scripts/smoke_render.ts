@@ -18,11 +18,12 @@ async function main() {
   const raw = JSON.parse(fs.readFileSync(fixturePath, "utf-8")) as unknown;
   const fixture = validateProjectJson(raw);
 
-  // Build a fast 1.0-second (0.5s 2D hero_hook + 0.5s 3D stage_3d = 60 frames @ 60fps) smoke project
+  // Build a fast 1.5-second (0.5s 2D hero_hook + 0.5s stage_3d rig/strap + 0.5s split_comparison = 90 frames @ 60fps) smoke project
   const heroSlide = {
     ...fixture.slides[0],
     duration_sec: 0.5,
     depth_layer: false,
+    hooks: ["SMOKE HOOK A", "SMOKE HOOK B"],
   };
   const stage3dSlide = {
     id: "slide-02-stage3d",
@@ -34,10 +35,45 @@ async function main() {
     depth_strength: 0.35,
     avatar: "wireframe_body" as const,
     avatar_position: "behind" as const,
+    rig_keyframes: [
+      { t: 0, loop: true, joints: { shoulderR: [0, 0, -15], elbowR: -80 } },
+      { t: 0.5, loop: true, joints: { shoulderR: [0, 0, 20], elbowR: -10 } },
+    ],
+    highlight_zones: ["tricep" as const, { zone: "wrist" as const, tone: "locked" as const }],
+    props: [
+      { type: "cable" as const, anchor: "wristR" as const, from: [0.9, 1.8, -0.3] as [number, number, number] },
+      { type: "dangling_strap" as const, anchor: "wristR" as const, length: 0.5, segments: 8 },
+    ],
     badge: "3D STAGE",
     h1: "2.5D DEPTH MESH",
     sub: "CPU WebGL smoke verification",
     sfx: { enter: "metallic_snap" as const, accent: "none" as const, exit: "none" as const },
+  };
+  const split3dSlide = {
+    id: "slide-03-split3d",
+    type: "stage_3d" as const,
+    duration_sec: 0.5,
+    depth_layer: false,
+    badge: "COMPARE",
+    h1: "STRAIN VS ALIGNED",
+    split_comparison: {
+      enabled: true,
+      left: {
+        label: "WITHOUT",
+        bottom_label: "Wrist Strain",
+        tone: "strain" as const,
+        avatar: "wireframe_body" as const,
+        highlight_zones: [{ zone: "wrist" as const, tone: "strain" as const }],
+      },
+      right: {
+        label: "WITH",
+        bottom_label: "Aligned Pull",
+        tone: "aligned" as const,
+        avatar: "wireframe_body" as const,
+        highlight_zones: [{ zone: "tricep" as const, tone: "aligned" as const }],
+        props: [{ type: "dangling_strap" as const, anchor: "wristR" as const }],
+      },
+    },
   };
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vse-smoke-"));
@@ -59,9 +95,12 @@ async function main() {
   const patchedProject = validateProjectJson({
     ...fixture,
     render_mode: "final",
-    slides: [heroSlide, stage3dSlide].map((s) => ({
+    slides: [heroSlide, stage3dSlide, split3dSlide].map((s) => ({
       ...s,
-      image: path.relative(tmpDir, path.resolve(fixtureDir, s.image)),
+      image:
+        "image" in s && typeof s.image === "string" && s.image.length > 0
+          ? path.relative(tmpDir, path.resolve(fixtureDir, s.image))
+          : "",
     })),
   });
   fs.writeFileSync(tmpProjectPath, JSON.stringify(patchedProject, null, 2));
@@ -74,10 +113,11 @@ async function main() {
       mode: "final",
       depthDir,
       gl: "angle",
+      hookIndex: 1,
       outPath: outMp4,
     });
     console.log(
-      `✓ Smoke render PASSED (2D + stage_3d WebGL): ${probe.width}x${probe.height} ${probe.videoCodec}/${probe.pixFmt} (${probe.durationSec.toFixed(2)}s, audio=${probe.hasAudio})`,
+      `✓ Smoke render PASSED (2D + stage_3d rig/strap + split_comparison WebGL): ${probe.width}x${probe.height} ${probe.videoCodec}/${probe.pixFmt} (${probe.durationSec.toFixed(2)}s, audio=${probe.hasAudio})`,
     );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
