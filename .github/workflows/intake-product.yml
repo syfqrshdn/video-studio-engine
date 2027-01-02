@@ -43,6 +43,14 @@ on:
         description: "Optional PAT with contents:write so the atomic commit triggers downstream on:push render.yml workflows (falls back to GITHUB_TOKEN)"
         required: false
 
+    outputs:
+      commit_sha:
+        description: "Short commit SHA pushed to the Product Vault (or current HEAD if no changes)"
+        value: ${{ jobs.intake.outputs.commit_sha }}
+      slug:
+        description: "Normalized product slug created/updated in products/<slug>/"
+        value: ${{ jobs.intake.outputs.slug }}
+
 permissions:
   contents: write
   issues: write
@@ -52,6 +60,9 @@ jobs:
   intake:
     name: Intake Product & Generate Angles
     runs-on: ubuntu-latest
+    outputs:
+      commit_sha: ${{ steps.commit.outputs.commit_sha }}
+      slug: ${{ steps.parse.outputs.slug }}
 
     steps:
       - name: Checkout Product Vault (caller)
