@@ -2,11 +2,11 @@
 /**
  * Automated Product Intake & Multi-Angle Generator (`scripts/intake_product.ts`).
  *
- * Smart Gemini Model Routing:
- *   - Fast model (`INTAKE_FAST_MODEL`, default `gemini-2.5-flash`):
+ * Smart Gemini Model Routing (strictly free-tier defaults):
+ *   - Fast model (`INTAKE_FAST_MODEL`, default `gemini-3.5-flash-lite`):
  *     Inspects product photos + raw notes, extracts locked factual specs/pros,
  *     and strips risky/unverified TikTok Shop claims.
- *   - Reasoning model (`INTAKE_PRO_MODEL`, default `gemini-2.5-pro`):
+ *   - Reasoning model (`INTAKE_PRO_MODEL`, default `gemini-helium`):
  *     Generates 3–5 distinct Option 2 `stealth_matte` video configs
  *     (`videos/01-hook-problem.json`, `videos/02-macro-detail.json`, etc.)
  *     validated against `ProjectSchema` v1.0 with automatic self-repair retries.
@@ -22,6 +22,8 @@ import {
   ANGLE_BLUEPRINTS,
   DEFAULT_FAST_MODEL,
   DEFAULT_PRO_MODEL,
+  STAGE1_FALLBACK_MODELS,
+  STAGE2_FALLBACK_MODELS,
   buildAngleGenerationPrompt,
   buildCaptionsMarkdown,
   buildFactExtractionPrompt,
@@ -39,11 +41,19 @@ export type InlineImagePart = {
   readonly base64Data: string;
 };
 
+export type IntakeStage = "fast" | "pro";
+
+export type GeminiModelInfo = {
+  readonly name?: string;
+  readonly supportedGenerationMethods?: readonly string[];
+};
+
 export type GeminiCaller = (params: {
   readonly model: string;
   readonly prompt: string;
   readonly images?: readonly InlineImagePart[];
   readonly temperature?: number;
+  readonly stage?: IntakeStage;
 }) => Promise<string>;
 
 export type IntakePipelineOptions = {
@@ -78,36 +88,127 @@ function guessImageMime(filePath: string): string {
   return "image/jpeg";
 }
 
+const EXCLUDED_MODEL_SUBSTRINGS = [
+  "embedding",
+  "imagen",
+  "veo",
+  "tts",
+  "audio",
+  "aqa",
+  "bisheng",
+  "robotics",
+  "computer-use",
+  "learnlm",
+  "gemma",
+];
+
+function stripModelsPrefix(rawName: string): string {
+  return rawName.trim().replace(/^models\//i, "");
+}
+
 /**
- * Native Node 22 REST client for Google Generative Language API (`generateContent`).
+ * Filters active text/multimodal models returned by `GET /v1beta/models`
+ * supporting `generateContent`, excludes the failed model, and orders
+ * fallbacks according to the stage preference list:
+ *   - Stage 1 (`fast`): `gemini-3.5-flash-lite` → `gemini-helium`
+ *   - Stage 2 (`pro`):  `gemini-helium` → `gemini-3.8-flash` → `gemini-3.5-flash-lite`
  */
-export function createGeminiRestCaller(apiKey: string): GeminiCaller {
+export function pickFallbackGeminiModels(
+  availableModels: readonly GeminiModelInfo[],
+  failedModel: string,
+  stage: IntakeStage = "pro",
+): string[] {
+  const failedNormalized = stripModelsPrefix(failedModel).toLowerCase();
+  const activeSet = new Set<string>();
+  const activeIds: string[] = [];
+
+  for (const info of availableModels) {
+    const rawName = info.name ?? "";
+    const id = stripModelsPrefix(rawName);
+    if (!id) continue;
+    const lower = id.toLowerCase();
+    if (lower === failedNormalized) continue;
+
+    const methods = info.supportedGenerationMethods ?? [];
+    if (!methods.includes("generateContent")) continue;
+
+    if (!lower.startsWith("gemini")) continue;
+    if (EXCLUDED_MODEL_SUBSTRINGS.some((sub) => lower.includes(sub))) continue;
+
+    if (!activeSet.has(id)) {
+      activeSet.add(id);
+      activeIds.push(id);
+    }
+  }
+
+  const preferredOrder =
+    stage === "fast" ? STAGE1_FALLBACK_MODELS : STAGE2_FALLBACK_MODELS;
+  const ordered: string[] = [];
+  const added = new Set<string>();
+
+  for (const pref of preferredOrder) {
+    if (activeSet.has(pref) && !added.has(pref)) {
+      ordered.push(pref);
+      added.add(pref);
+    }
+  }
+
+  // Append any remaining active gemini text/multimodal models as a last resort
+  for (const id of activeIds) {
+    if (!added.has(id)) {
+      ordered.push(id);
+      added.add(id);
+    }
+  }
+
+  return ordered;
+}
+
+/**
+ * Native Node 22 REST client for Google Generative Language API (`generateContent`)
+ * with automatic HTTP 404 (`NOT_FOUND`) model discovery and fallback retries.
+ */
+export function createGeminiRestCaller(
+  apiKey: string,
+  fetchImpl: typeof fetch = fetch,
+): GeminiCaller {
   if (!apiKey.trim()) {
     throw new Error(
       "Missing GEMINI_API_KEY environment variable for automated product intake.",
     );
   }
 
-  return async ({ model, prompt, images = [], temperature = 0.25 }) => {
-    const resolvedModel = model.trim();
-    if (!resolvedModel) {
+  let cachedModels: GeminiModelInfo[] | null = null;
+
+  const listActiveModels = async (): Promise<GeminiModelInfo[]> => {
+    if (cachedModels) return cachedModels;
+    const listUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetchImpl(listUrl, { method: "GET" });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      const detail =
+        body.trim().replace(/\s+/g, " ").slice(0, 300) ||
+        res.statusText?.trim() ||
+        "No error body returned";
       throw new Error(
-        "Gemini model name is empty. Set INTAKE_FAST_MODEL / INTAKE_PRO_MODEL or use the defaults.",
+        `Gemini ListModels returned HTTP ${res.status}: ${detail}`,
       );
     }
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(resolvedModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const parts: Array<Record<string, unknown>> = [{ text: prompt }];
+    const payload = (await res.json()) as { models?: GeminiModelInfo[] };
+    cachedModels = Array.isArray(payload.models) ? payload.models : [];
+    return cachedModels;
+  };
 
-    for (const img of images) {
-      parts.push({
-        inline_data: {
-          mime_type: img.mimeType,
-          data: img.base64Data,
-        },
-      });
-    }
-
-    const response = await fetch(endpoint, {
+  const invokeGenerateContent = async (
+    targetModel: string,
+    parts: Array<Record<string, unknown>>,
+    temperature: number,
+  ): Promise<
+    | { readonly ok: true; readonly text: string }
+    | { readonly ok: false; readonly status: number; readonly error: Error }
+  > => {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const response = await fetchImpl(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -124,9 +225,13 @@ export function createGeminiRestCaller(apiKey: string): GeminiCaller {
       const trimmedBody = errBody.trim().replace(/\s+/g, " ").slice(0, 400);
       const detail =
         trimmedBody || response.statusText?.trim() || "No error body returned";
-      throw new Error(
-        `Gemini API (${resolvedModel}) returned HTTP ${response.status}: ${detail}`,
-      );
+      return {
+        ok: false,
+        status: response.status,
+        error: new Error(
+          `Gemini API (${targetModel}) returned HTTP ${response.status}: ${detail}`,
+        ),
+      };
     }
 
     const json = (await response.json()) as {
@@ -141,9 +246,92 @@ export function createGeminiRestCaller(apiKey: string): GeminiCaller {
         .trim() ?? "";
 
     if (!text) {
-      throw new Error(`Gemini API (${model}) returned an empty response.`);
+      return {
+        ok: false,
+        status: 500,
+        error: new Error(`Gemini API (${targetModel}) returned an empty response.`),
+      };
     }
-    return text;
+
+    return { ok: true, text };
+  };
+
+  return async ({
+    model,
+    prompt,
+    images = [],
+    temperature = 0.25,
+    stage = "pro",
+  }) => {
+    const resolvedModel = model.trim();
+    if (!resolvedModel) {
+      throw new Error(
+        "Gemini model name is empty. Set INTAKE_FAST_MODEL / INTAKE_PRO_MODEL or use the defaults.",
+      );
+    }
+
+    const parts: Array<Record<string, unknown>> = [{ text: prompt }];
+    for (const img of images) {
+      parts.push({
+        inline_data: {
+          mime_type: img.mimeType,
+          data: img.base64Data,
+        },
+      });
+    }
+
+    const initial = await invokeGenerateContent(resolvedModel, parts, temperature);
+    if (initial.ok) {
+      return initial.text;
+    }
+
+    if (initial.status !== 404) {
+      throw initial.error;
+    }
+
+    console.warn(
+      `⚠ ${initial.error.message}. Querying /v1beta/models for active free-tier fallback models (stage=${stage})...`,
+    );
+
+    const activeModels = await listActiveModels();
+    const fallbacks = pickFallbackGeminiModels(
+      activeModels,
+      resolvedModel,
+      stage,
+    );
+
+    if (fallbacks.length === 0) {
+      throw new Error(
+        `${initial.error.message} (No active generateContent fallback models found in /v1beta/models.)`,
+      );
+    }
+
+    let lastErr: Error = initial.error;
+    for (const fallbackModel of fallbacks) {
+      console.log(
+        `→ [Fallback/${stage}] Retrying generateContent with model '${fallbackModel}'...`,
+      );
+      const retryRes = await invokeGenerateContent(
+        fallbackModel,
+        parts,
+        temperature,
+      );
+      if (retryRes.ok) {
+        console.log(
+          `✓ [Fallback/${stage}] Succeeded with model '${fallbackModel}'.`,
+        );
+        return retryRes.text;
+      }
+      lastErr = retryRes.error;
+      if (retryRes.status !== 404) {
+        throw retryRes.error;
+      }
+      console.warn(`⚠ Fallback model '${fallbackModel}' also returned HTTP 404.`);
+    }
+
+    throw new Error(
+      `All Gemini models failed for stage='${stage}' (tried: ${[resolvedModel, ...fallbacks].join(", ")}). Last error: ${lastErr.message}`,
+    );
   };
 }
 
@@ -341,6 +529,7 @@ export async function runIntakePipeline(
     prompt: factPrompt,
     images: inlineParts,
     temperature: 0.15,
+    stage: "fast",
   });
   const facts = normalizeExtractedFacts(extractJsonFromModelOutput(factRaw));
   console.log(
@@ -368,6 +557,7 @@ export async function runIntakePipeline(
       model: proModel,
       prompt: anglePrompt,
       temperature: 0.35,
+      stage: "pro",
     });
 
     const unwrapProjectJson = (envelopeRaw: string): string => {
@@ -409,6 +599,7 @@ export async function runIntakePipeline(
           model: proModel,
           prompt: repairPrompt,
           temperature: 0.1,
+          stage: "pro",
         });
         return unwrapProjectJson(repairedRaw);
       },

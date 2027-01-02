@@ -333,13 +333,146 @@ describe("captions.md & end-to-end mocked intake pipeline", () => {
 
     expect(
       resolveIntakeModels({
-        fastModel: "  gemini-2.5-flash-lite  ",
+        fastModel: "  gemini-3.8-flash  ",
         envFastModel: "ignored",
-        envProModel: "  gemini-2.5-pro-preview  ",
+        envProModel: "  gemini-helium  ",
       }),
     ).toEqual({
-      fastModel: "gemini-2.5-flash-lite",
-      proModel: "gemini-2.5-pro-preview",
+      fastModel: "gemini-3.8-flash",
+      proModel: "gemini-helium",
     });
+  });
+
+  it("uses free-tier defaults (gemini-3.5-flash-lite & gemini-helium) and orders 404 fallbacks per stage", () => {
+    expect(DEFAULT_FAST_MODEL).toBe("gemini-3.5-flash-lite");
+    expect(DEFAULT_PRO_MODEL).toBe("gemini-helium");
+
+    const catalog = [
+      {
+        name: "models/text-embedding-004",
+        supportedGenerationMethods: ["embedContent"],
+      },
+      {
+        name: "models/imagen-3.0-generate-002",
+        supportedGenerationMethods: ["predict"],
+      },
+      {
+        name: "models/gemini-2.5-flash-tts",
+        supportedGenerationMethods: ["generateContent"],
+      },
+      {
+        name: "models/gemini-3.5-flash-lite",
+        supportedGenerationMethods: ["generateContent"],
+      },
+      {
+        name: "models/gemini-3.8-flash",
+        supportedGenerationMethods: ["generateContent"],
+      },
+      {
+        name: "models/gemini-helium",
+        supportedGenerationMethods: ["generateContent"],
+      },
+      {
+        name: "models/gemini-experimental-text",
+        supportedGenerationMethods: ["generateContent"],
+      },
+    ];
+
+    // Stage 2 failing on deprecated model tries: gemini-helium -> gemini-3.8-flash -> gemini-3.5-flash-lite
+    expect(pickFallbackGeminiModels(catalog, "gemini-2.5-pro", "pro")).toEqual([
+      "gemini-helium",
+      "gemini-3.8-flash",
+      "gemini-3.5-flash-lite",
+      "gemini-experimental-text",
+    ]);
+
+    // Stage 1 failing on gemini-3.5-flash-lite falls back to gemini-helium first
+    expect(
+      pickFallbackGeminiModels(catalog, "gemini-3.5-flash-lite", "fast"),
+    ).toEqual([
+      "gemini-helium",
+      "gemini-3.8-flash",
+      "gemini-experimental-text",
+    ]);
+  });
+
+  it("automatically queries /v1beta/models on HTTP 404 and retries fallback models in stage order", async () => {
+    const requestedUrls: string[] = [];
+
+    const mockFetch = vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input.toString();
+      requestedUrls.push(url);
+
+      if (url.includes("/v1beta/models?")) {
+        return new Response(
+          JSON.stringify({
+            models: [
+              {
+                name: "models/gemini-embedding-001",
+                supportedGenerationMethods: ["embedContent"],
+              },
+              {
+                name: "models/gemini-helium",
+                supportedGenerationMethods: ["generateContent"],
+              },
+              {
+                name: "models/gemini-3.8-flash",
+                supportedGenerationMethods: ["generateContent"],
+              },
+              {
+                name: "models/gemini-3.5-flash-lite",
+                supportedGenerationMethods: ["generateContent"],
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      if (url.includes("/models/gemini-2.5-pro:generateContent")) {
+        return new Response(
+          JSON.stringify({ error: { message: "Model not found" } }),
+          { status: 404, statusText: "Not Found" },
+        );
+      }
+
+      if (url.includes("/models/gemini-helium:generateContent")) {
+        return new Response(
+          JSON.stringify({ error: { message: "Temporarily unavailable" } }),
+          { status: 404, statusText: "Not Found" },
+        );
+      }
+
+      if (url.includes("/models/gemini-3.8-flash:generateContent")) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              { content: { parts: [{ text: "{\"ok\":true,\"model\":\"gemini-3.8-flash\"}" }] } },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      return new Response("unexpected url", { status: 500 });
+    });
+
+    const caller = createGeminiRestCaller(
+      "test-key",
+      mockFetch as unknown as typeof fetch,
+    );
+    const out = await caller({
+      model: "gemini-2.5-pro",
+      prompt: "Return JSON",
+      stage: "pro",
+    });
+
+    expect(JSON.parse(out)).toEqual({ ok: true, model: "gemini-3.8-flash" });
+    expect(requestedUrls).toEqual([
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent?key=test-key",
+      "https://generativelanguage.googleapis.com/v1beta/models?key=test-key",
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent?key=test-key",
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=test-key",
+    ]);
   });
 });
