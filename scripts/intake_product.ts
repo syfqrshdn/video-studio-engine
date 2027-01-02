@@ -89,7 +89,13 @@ export function createGeminiRestCaller(apiKey: string): GeminiCaller {
   }
 
   return async ({ model, prompt, images = [], temperature = 0.25 }) => {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const resolvedModel = model.trim();
+    if (!resolvedModel) {
+      throw new Error(
+        "Gemini model name is empty. Set INTAKE_FAST_MODEL / INTAKE_PRO_MODEL or use the defaults.",
+      );
+    }
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(resolvedModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const parts: Array<Record<string, unknown>> = [{ text: prompt }];
 
     for (const img of images) {
@@ -115,8 +121,11 @@ export function createGeminiRestCaller(apiKey: string): GeminiCaller {
 
     if (!response.ok) {
       const errBody = await response.text().catch(() => "");
+      const trimmedBody = errBody.trim().replace(/\s+/g, " ").slice(0, 400);
+      const detail =
+        trimmedBody || response.statusText?.trim() || "No error body returned";
       throw new Error(
-        `Gemini API (${model}) returned HTTP ${response.status}: ${errBody.slice(0, 400)}`,
+        `Gemini API (${resolvedModel}) returned HTTP ${response.status}: ${detail}`,
       );
     }
 
@@ -262,6 +271,27 @@ function extractCaptionMeta(
 }
 
 /**
+ * Resolves effective Stage 1 (fast) and Stage 2 (pro) Gemini model IDs,
+ * ensuring empty or whitespace-only overrides always fall back to valid defaults.
+ */
+export function resolveIntakeModels(params: {
+  readonly fastModel?: string;
+  readonly proModel?: string;
+  readonly envFastModel?: string;
+  readonly envProModel?: string;
+}): { readonly fastModel: string; readonly proModel: string } {
+  const fastModel =
+    params.fastModel?.trim() ||
+    params.envFastModel?.trim() ||
+    DEFAULT_FAST_MODEL;
+  const proModel =
+    params.proModel?.trim() ||
+    params.envProModel?.trim() ||
+    DEFAULT_PRO_MODEL;
+  return { fastModel, proModel };
+}
+
+/**
  * Executes the full two-stage automated Product Intake & Multi-Angle Generator pipeline.
  */
 export async function runIntakePipeline(
@@ -274,10 +304,12 @@ export async function runIntakePipeline(
   const videosDir = path.join(outDir, "videos");
   fs.mkdirSync(videosDir, { recursive: true });
 
-  const fastModel =
-    opts.fastModel ?? process.env.INTAKE_FAST_MODEL?.trim() ?? DEFAULT_FAST_MODEL;
-  const proModel =
-    opts.proModel ?? process.env.INTAKE_PRO_MODEL?.trim() ?? DEFAULT_PRO_MODEL;
+  const { fastModel, proModel } = resolveIntakeModels({
+    fastModel: opts.fastModel,
+    proModel: opts.proModel,
+    envFastModel: process.env.INTAKE_FAST_MODEL,
+    envProModel: process.env.INTAKE_PRO_MODEL,
+  });
   const callModel =
     opts.callModel ??
     createGeminiRestCaller(opts.apiKey ?? process.env.GEMINI_API_KEY ?? "");
@@ -446,6 +478,8 @@ function parseCliArgs(argv: string[]): {
     ? Number(process.env.INTAKE_ANGLE_COUNT)
     : undefined;
   let outDir = process.env.INTAKE_OUT_DIR ?? "";
+  let fastModel = process.env.INTAKE_FAST_MODEL ?? "";
+  let proModel = process.env.INTAKE_PRO_MODEL ?? "";
 
   for (let i = 0; i < argv.length; i += 1) {
     const tok = argv[i];
@@ -457,9 +491,11 @@ function parseCliArgs(argv: string[]): {
     else if (tok === "--images-dir") imagesDir = argv[++i] ?? "";
     else if (tok === "--angle-count") angleCount = Number(argv[++i]);
     else if (tok === "--out-dir") outDir = argv[++i] ?? "";
+    else if (tok === "--fast-model") fastModel = argv[++i] ?? "";
+    else if (tok === "--pro-model") proModel = argv[++i] ?? "";
     else if (tok === "--help" || tok === "-h") {
       console.log(
-        "Usage: npx tsx scripts/intake_product.ts --slug <slug> --product-name <name> [--source-url <url>] [--notes-file <path>] [--images-dir <dir>] [--angle-count 3..5] --out-dir <products/slug>",
+        "Usage: npx tsx scripts/intake_product.ts --slug <slug> --product-name <name> [--source-url <url>] [--notes-file <path>] [--images-dir <dir>] [--angle-count 3..5] [--fast-model <id>] [--pro-model <id>] --out-dir <products/slug>",
       );
       process.exit(0);
     } else {
@@ -477,6 +513,8 @@ function parseCliArgs(argv: string[]): {
       imagesDir: imagesDir || undefined,
       angleCount,
       outDir: outDir || (slug ? `products/${slugifyProductName(slug)}` : ""),
+      fastModel: fastModel.trim() || undefined,
+      proModel: proModel.trim() || undefined,
     },
   };
 }

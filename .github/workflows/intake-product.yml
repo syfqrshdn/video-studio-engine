@@ -29,12 +29,12 @@ on:
         description: "Optional override for fast vision/spec extraction model (default: gemini-2.5-flash)"
         required: false
         type: string
-        default: ""
+        default: "gemini-2.5-flash"
       pro_model:
         description: "Optional override for multi-angle reasoning model (default: gemini-2.5-pro)"
         required: false
         type: string
-        default: ""
+        default: "gemini-2.5-pro"
     secrets:
       GEMINI_API_KEY:
         description: "Google Gemini API key for vision fact extraction and multi-angle config generation"
@@ -175,8 +175,8 @@ jobs:
         working-directory: engine
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          INTAKE_FAST_MODEL: ${{ inputs.fast_model }}
-          INTAKE_PRO_MODEL: ${{ inputs.pro_model }}
+          INTAKE_FAST_MODEL: ${{ inputs.fast_model || 'gemini-2.5-flash' }}
+          INTAKE_PRO_MODEL: ${{ inputs.pro_model || 'gemini-2.5-pro' }}
           SLUG: ${{ steps.parse.outputs.slug }}
           PRODUCT_NAME: ${{ steps.parse.outputs.product_name }}
           SOURCE_URL: ${{ steps.parse.outputs.source_url }}
