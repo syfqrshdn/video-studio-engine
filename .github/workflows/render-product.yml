@@ -559,14 +559,20 @@ jobs:
       - name: Upload raw MP4 artifact(s)
         uses: actions/upload-artifact@v4
         with:
-          name: rendered-${{ needs.detect.outputs.video_name }}-${{ matrix.variant }}
+          name: rendered-${{ needs.detect.outputs.product_slug }}-${{ needs.detect.outputs.video_name }}-${{ matrix.variant }}
           path: out/videos/*.mp4
           retention-days: 7
 
   release:
     name: Publish Raw MP4 GitHub Release
     needs: [detect, render]
-    if: needs.detect.outputs.should_run == 'true'
+    # Explicit always() avoids GitHub Actions skipping release when optional
+    # ancestor jobs (prep / depth_maps) were skipped upstream of render.
+    if: >-
+      always() &&
+      needs.detect.result == 'success' &&
+      needs.detect.outputs.should_run == 'true' &&
+      needs.render.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -576,7 +582,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: rendered
-          pattern: "rendered-${{ needs.detect.outputs.video_name }}-*"
+          pattern: "rendered-${{ needs.detect.outputs.product_slug }}-${{ needs.detect.outputs.video_name }}-*"
           merge-multiple: true
 
       - name: Publish GitHub Release with direct raw MP4 attachments
@@ -586,8 +592,13 @@ jobs:
           SLUG="${{ needs.detect.outputs.product_slug }}"
           VIDEO_NAME="${{ needs.detect.outputs.video_name }}"
           MODE="${{ needs.detect.outputs.render_mode }}"
-          TAG="${VIDEO_NAME}-${MODE}-${{ github.run_number }}"
-          TITLE="${VIDEO_NAME} (${MODE}) #${{ github.run_number }}"
+          if [ "${VIDEO_NAME}" = "${SLUG}" ]; then
+            TAG="${SLUG}-${MODE}-${{ github.run_number }}"
+            TITLE="${SLUG} (${MODE}) #${{ github.run_number }}"
+          else
+            TAG="${SLUG}-${VIDEO_NAME}-${MODE}-${{ github.run_number }}"
+            TITLE="${SLUG} / ${VIDEO_NAME} (${MODE}) #${{ github.run_number }}"
+          fi
           NOTES=$(cat <<EOF
           ## ${VIDEO_NAME} (${SLUG}) — ${MODE} Render (#${{ github.run_number }})
 
@@ -599,7 +610,14 @@ jobs:
           EOF
           )
           ls -lh rendered/*.mp4
-          gh release create "${TAG}" rendered/*.mp4 \
-            --repo "${{ github.repository }}" \
-            --title "${TITLE}" \
-            --notes "${NOTES}"
+          if gh release view "${TAG}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "→ Release '${TAG}' already exists — uploading/replacing raw MP4 attachments..."
+            gh release upload "${TAG}" rendered/*.mp4 \
+              --repo "${{ github.repository }}" \
+              --clobber
+          else
+            gh release create "${TAG}" rendered/*.mp4 \
+              --repo "${{ github.repository }}" \
+              --title "${TITLE}" \
+              --notes "${NOTES}"
+          fi
