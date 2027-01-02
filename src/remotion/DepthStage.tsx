@@ -1,5 +1,12 @@
 import type React from "react";
-import { AbsoluteFill, Img, interpolate, useCurrentFrame } from "remotion";
+import {
+  AbsoluteFill,
+  Img,
+  OffthreadVideo,
+  interpolate,
+  useCurrentFrame,
+} from "remotion";
+import { COMMERCIAL_STUDIO_BACKDROP_GRADIENT } from "../3d/glbMath";
 import { CANVAS_HEIGHT, CANVAS_WIDTH } from "../presets/safeZones";
 import type { ResolvedCinemaFx, SlideConfig } from "../schema/projectSchema";
 import type { ResolvedTheme } from "../themes/themes";
@@ -9,6 +16,7 @@ export type DepthStageProps = {
   readonly theme: ResolvedTheme;
   readonly fx: ResolvedCinemaFx;
   readonly imageUrl?: string;
+  readonly videoUrl?: string;
   readonly cutoutUrl?: string;
   readonly depthText?: string;
   readonly slideDurationInFrames: number;
@@ -18,7 +26,8 @@ export type DepthStageProps = {
  * 100% Pixel-Exact 9:16 Depth Compositor.
  *
  * Layer stack (back -> front):
- *   1. Untouched lossless 9:16 source plate (or studio backdrop when auto_studio=true + cutout exists)
+ *   1. Centered OffthreadVideo clip (when slide.video is set), untouched lossless 9:16 source plate,
+ *      or commercial dark-slate studio backdrop with grounded contact shadow
  *   2. Subtle theme blueprint grid + vignette atmosphere
  *   3. Z-space kinetic depth_text + diagonal studio light sweep (strictly BEHIND foreground cutout)
  *   4. Extracted BiRefNet foreground product cutout with subtle parallax drift (zero texture warping)
@@ -28,6 +37,7 @@ export const DepthStage: React.FC<DepthStageProps> = ({
   theme,
   fx,
   imageUrl,
+  videoUrl,
   cutoutUrl,
   depthText,
   slideDurationInFrames,
@@ -41,7 +51,8 @@ export const DepthStage: React.FC<DepthStageProps> = ({
   );
 
   const cfg = slide.depth_config;
-  const hasCutout = Boolean(slide.depth_layer && cutoutUrl);
+  const hasVideo = Boolean(videoUrl);
+  const hasCutout = !hasVideo && Boolean(slide.depth_layer && cutoutUrl);
   const parallaxPx = cfg.parallax_strength * 18;
   const bgShiftX = interpolate(progress, [0, 1], [-parallaxPx * 0.45, parallaxPx * 0.45]);
   const textShiftX = interpolate(progress, [0, 1], [parallaxPx * 1.4, -parallaxPx * 1.4]);
@@ -53,16 +64,50 @@ export const DepthStage: React.FC<DepthStageProps> = ({
     : 0;
 
   const sweepPosition = interpolate(progress, [0, 1], [-55, 155]);
+  const studioBackdrop =
+    theme.id === "clean_light"
+      ? `radial-gradient(circle at 50% 42%, ${theme.surface_color} 0%, ${theme.bg_color} 78%)`
+      : COMMERCIAL_STUDIO_BACKDROP_GRADIENT;
 
   return (
     <AbsoluteFill style={{ backgroundColor: theme.bg_color, overflow: "hidden" }}>
-      {/* Layer 1: Untouched 9:16 background plate (or optional clean studio gradient when auto_studio=true) */}
-      {slide.auto_studio && hasCutout ? (
+      {/* Layer 1: Hybrid Video Clip, untouched 9:16 source plate, or commercial dark-slate studio stage */}
+      {videoUrl ? (
         <AbsoluteFill
           style={{
-            background: `radial-gradient(circle at 50% 42%, ${theme.surface_color} 0%, ${theme.bg_color} 78%)`,
+            background: studioBackdrop,
+            justifyContent: "center",
+            alignItems: "center",
           }}
-        />
+        >
+          <OffthreadVideo
+            src={videoUrl}
+            muted
+            style={{
+              width: CANVAS_WIDTH,
+              height: CANVAS_HEIGHT,
+              objectFit: "cover",
+            }}
+          />
+        </AbsoluteFill>
+      ) : slide.auto_studio && hasCutout ? (
+        <AbsoluteFill style={{ background: studioBackdrop }}>
+          {/* Grounded studio contact shadow ellipse so dark/matte cutouts never float */}
+          <div
+            style={{
+              position: "absolute",
+              left: "50%",
+              top: "68%",
+              width: 720,
+              height: 150,
+              transform: "translate(-50%, -50%)",
+              borderRadius: "50%",
+              background:
+                "radial-gradient(ellipse at center, rgba(2, 4, 8, 0.72) 0%, rgba(2, 4, 8, 0.28) 48%, rgba(2, 4, 8, 0) 76%)",
+              pointerEvents: "none",
+            }}
+          />
+        </AbsoluteFill>
       ) : imageUrl ? (
         <AbsoluteFill
           style={{
@@ -79,11 +124,22 @@ export const DepthStage: React.FC<DepthStageProps> = ({
           />
         </AbsoluteFill>
       ) : (
-        <AbsoluteFill
-          style={{
-            background: `linear-gradient(160deg, ${theme.surface_color} 0%, ${theme.bg_color} 100%)`,
-          }}
-        />
+        <AbsoluteFill style={{ background: studioBackdrop }}>
+          <div
+            style={{
+              position: "absolute",
+              left: "50%",
+              top: "68%",
+              width: 720,
+              height: 150,
+              transform: "translate(-50%, -50%)",
+              borderRadius: "50%",
+              background:
+                "radial-gradient(ellipse at center, rgba(2, 4, 8, 0.62) 0%, rgba(2, 4, 8, 0.22) 50%, rgba(2, 4, 8, 0) 78%)",
+              pointerEvents: "none",
+            }}
+          />
+        </AbsoluteFill>
       )}
 
       {/* Layer 2: Subtle Theme CAD Blueprint Grid (when enabled) & Depth Vignette */}

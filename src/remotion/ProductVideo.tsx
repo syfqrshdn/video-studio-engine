@@ -153,6 +153,7 @@ const SlideView: React.FC<{
           theme={theme}
           fx={fx}
           imageUrl={imageUrl}
+          videoUrl={slide.video ? assetMap[slide.video] : undefined}
           cutoutUrl={cutoutUrl}
           depthText={copy.depth_text}
           slideDurationInFrames={slideDurationInFrames}
@@ -173,7 +174,10 @@ const SlideView: React.FC<{
             {...layoutProps}
             closingStyle={project.closing_style}
             variant={variant}
-            isImageless={slide.image.trim().length === 0}
+            isImageless={
+              slide.image.trim().length === 0 &&
+              (slide.video?.trim().length ?? 0) === 0
+            }
             outroCard={slide.outro_card}
           />
         )}

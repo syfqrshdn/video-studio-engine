@@ -86,6 +86,8 @@ function guessMimeType(filePath: string): string {
   if (ext === ".wav") return "audio/wav";
   if (ext === ".glb") return "model/gltf-binary";
   if (ext === ".gltf") return "model/gltf+json";
+  if (ext === ".mp4") return "video/mp4";
+  if (ext === ".webm") return "video/webm";
   return "application/octet-stream";
 }
 
@@ -102,9 +104,28 @@ function startStaticAssetServer(
         return;
       }
       const stat = fs.statSync(localPath);
+      const mime = guessMimeType(localPath);
+      const rangeHeader = req.headers.range;
+      if (rangeHeader && rangeHeader.startsWith("bytes=")) {
+        const [rawStart, rawEnd] = rangeHeader.slice(6).split("-");
+        const start = rawStart ? Number.parseInt(rawStart, 10) : 0;
+        const end = rawEnd ? Math.min(stat.size - 1, Number.parseInt(rawEnd, 10)) : stat.size - 1;
+        if (!Number.isNaN(start) && !Number.isNaN(end) && start >= 0 && start <= end && end < stat.size) {
+          res.writeHead(206, {
+            "Content-Type": mime,
+            "Content-Range": `bytes ${start}-${end}/${stat.size}`,
+            "Accept-Ranges": "bytes",
+            "Content-Length": end - start + 1,
+            "Access-Control-Allow-Origin": "*",
+          });
+          fs.createReadStream(localPath, { start, end }).pipe(res);
+          return;
+        }
+      }
       res.writeHead(200, {
-        "Content-Type": guessMimeType(localPath),
+        "Content-Type": mime,
         "Content-Length": stat.size,
+        "Accept-Ranges": "bytes",
         "Access-Control-Allow-Origin": "*",
       });
       fs.createReadStream(localPath).pipe(res);
@@ -291,6 +312,17 @@ export async function renderVariant(
       assetKeyToRoute.set(slide.model_glb, modelRoute);
     }
 
+    const videoRel = slide.video?.trim() ?? "";
+    if (videoRel.length > 0 && slide.video && !assetKeyToRoute.has(slide.video)) {
+      const absVideo = resolveSlideAssetPath(
+        videoRel,
+        `Slide '${slide.id}' video`,
+      );
+      const videoRoute = `/asset/${i}-video${path.extname(absVideo)}`;
+      routes.set(videoRoute, absVideo);
+      assetKeyToRoute.set(slide.video, videoRoute);
+    }
+
     if (slide.macro_items && slide.macro_items.length > 0) {
       for (let m = 0; m < slide.macro_items.length; m += 1) {
         const item = slide.macro_items[m];
@@ -307,10 +339,12 @@ export async function renderVariant(
     }
 
     const hasModelGlb = modelRel.length > 0;
+    const hasVideo = videoRel.length > 0;
 
     if (
       opts.cutoutDir &&
       !hasModelGlb &&
+      !hasVideo &&
       (slide.depth_layer || slide.auto_studio || isStage3DSlide(slide))
     ) {
       const cutoutName = manifest[slide.id] ?? `${slide.id}.png`;
@@ -322,7 +356,7 @@ export async function renderVariant(
       }
     }
 
-    if (opts.depthDir && !hasModelGlb && isStage3DSlide(slide)) {
+    if (opts.depthDir && !hasModelGlb && !hasVideo && isStage3DSlide(slide)) {
       const depthName = depthManifest[slide.id] ?? `${slide.id}.png`;
       const absDepth = path.join(path.resolve(opts.depthDir), depthName);
       if (fs.existsSync(absDepth)) {

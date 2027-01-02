@@ -290,6 +290,13 @@ def prep_assets_for_project(
             shutil.copy2(model_src, assets_dir / model_dest_name)
             slide["model_glb"] = f"assets/{model_dest_name}"
 
+        video_rel = str(slide.get("video") or "").strip()
+        if video_rel:
+            video_src = resolve_slide_image_path(proj_file, video_rel)
+            video_dest_name = f"{idx:02d}-video-{video_src.name}"
+            shutil.copy2(video_src, assets_dir / video_dest_name)
+            slide["video"] = f"assets/{video_dest_name}"
+
         macro_items = slide.get("macro_items")
         if isinstance(macro_items, list):
             for m_idx, item in enumerate(macro_items):
