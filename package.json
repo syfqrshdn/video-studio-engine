@@ -11,6 +11,7 @@
     "dev:studio": "vite --host",
     "build:studio": "vite build",
     "render:variant": "tsx scripts/render_variant.ts",
+    "intake:product": "tsx scripts/intake_product.ts",
     "validate:project": "tsx src/schema/projectSchema.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",

@@ -1,0 +1,251 @@
+name: Automated Product Intake & Multi-Angle Generator (Reusable @v1)
+
+on:
+  workflow_call:
+    inputs:
+      issue_number:
+        description: "GitHub Issue number in the calling Product Vault repository"
+        required: true
+        type: number
+      issue_title:
+        description: "GitHub Issue title containing the product name"
+        required: true
+        type: string
+      issue_body:
+        description: "GitHub Issue markdown body containing specs, review pros, source URL, and embedded photos"
+        required: true
+        type: string
+      angle_count:
+        description: "Number of distinct video angles to generate (3 to 5, default 3)"
+        required: false
+        type: number
+        default: 3
+      engine_ref:
+        description: "Engine git ref/tag to execute (Smart Track default: v1)"
+        required: false
+        type: string
+        default: "v1"
+      fast_model:
+        description: "Optional override for fast vision/spec extraction model (default: gemini-2.5-flash)"
+        required: false
+        type: string
+        default: ""
+      pro_model:
+        description: "Optional override for multi-angle reasoning model (default: gemini-2.5-pro)"
+        required: false
+        type: string
+        default: ""
+    secrets:
+      GEMINI_API_KEY:
+        description: "Google Gemini API key for vision fact extraction and multi-angle config generation"
+        required: true
+      VAULT_PUSH_TOKEN:
+        description: "Optional PAT with contents:write so the atomic commit triggers downstream on:push render.yml workflows (falls back to GITHUB_TOKEN)"
+        required: false
+
+permissions:
+  contents: write
+  issues: write
+  actions: read
+
+jobs:
+  intake:
+    name: Intake Product & Generate Angles
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Product Vault (caller)
+        uses: actions/checkout@v4
+        with:
+          path: vault
+          token: ${{ secrets.VAULT_PUSH_TOKEN || github.token }}
+
+      - name: Checkout video-studio-engine (${{ inputs.engine_ref || 'v1' }})
+        uses: actions/checkout@v4
+        with:
+          repository: syfqrshdn/video-studio-engine
+          ref: ${{ inputs.engine_ref || 'v1' }}
+          path: engine
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Cache engine node_modules
+        uses: actions/cache@v4
+        with:
+          path: engine/node_modules
+          key: ${{ runner.os }}-vse-nm-${{ hashFiles('engine/package.json') }}
+
+      - name: Install engine dependencies
+        working-directory: engine
+        run: |
+          if [ ! -d node_modules ]; then
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Parse GitHub Issue details
+        id: parse
+        working-directory: engine
+        env:
+          ISSUE_TITLE: ${{ inputs.issue_title }}
+          ISSUE_BODY: ${{ inputs.issue_body }}
+          INPUT_ANGLE_COUNT: ${{ inputs.angle_count }}
+        run: |
+          mkdir -p /tmp/vse-intake
+          npx tsx scripts/intake_product.ts --parse-issue > /tmp/vse-intake/parsed.json
+          node -e '
+            const fs = require("node:fs");
+            const parsed = JSON.parse(fs.readFileSync("/tmp/vse-intake/parsed.json", "utf-8"));
+            fs.writeFileSync("/tmp/vse-intake/notes.txt", parsed.notes || "", "utf-8");
+            fs.writeFileSync("/tmp/vse-intake/images.json", JSON.stringify(parsed.imageUrls || []), "utf-8");
+            const out = process.env.GITHUB_OUTPUT;
+            const append = (k, v) => fs.appendFileSync(out, `${k}<<EOF_VSE\n${v}\nEOF_VSE\n`);
+            append("slug", parsed.slug);
+            append("product_name", parsed.productName);
+            append("source_url", parsed.sourceUrl || "");
+            append("angle_count", String(parsed.angleCount));
+            append("image_count", String((parsed.imageUrls || []).length));
+          '
+          echo "→ Parsed slug=${{ steps.parse.outputs.slug }} angles=${{ steps.parse.outputs.angle_count }}"
+
+      - name: Download embedded issue product photos into products/<slug>/slides/
+        env:
+          SLUG: ${{ steps.parse.outputs.slug }}
+          GH_TOKEN: ${{ secrets.VAULT_PUSH_TOKEN || github.token }}
+        run: |
+          SLIDES_DIR="$(pwd)/vault/products/${SLUG}/slides"
+          mkdir -p "${SLIDES_DIR}"
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const urls = JSON.parse(fs.readFileSync("/tmp/vse-intake/images.json", "utf-8"));
+            const slidesDir = process.argv[1];
+            const token = process.env.GH_TOKEN || "";
+
+            const extFromContentType = (ct, url) => {
+              const lowerCt = (ct || "").toLowerCase();
+              if (lowerCt.includes("image/png")) return ".png";
+              if (lowerCt.includes("image/webp")) return ".webp";
+              if (lowerCt.includes("image/jpeg") || lowerCt.includes("image/jpg")) return ".jpg";
+              const cleanPath = url.split("?")[0].toLowerCase();
+              if (cleanPath.endsWith(".png")) return ".png";
+              if (cleanPath.endsWith(".webp")) return ".webp";
+              return ".jpg";
+            };
+
+            (async () => {
+              let saved = 0;
+              for (let i = 0; i < urls.length; i += 1) {
+                const url = urls[i];
+                try {
+                  const host = new URL(url).hostname.toLowerCase();
+                  const isGitHubHost =
+                    host === "github.com" ||
+                    host.endsWith(".github.com") ||
+                    host.endsWith(".githubusercontent.com");
+                  const headers = isGitHubHost && token
+                    ? { Authorization: `Bearer ${token}`, "User-Agent": "video-studio-engine-intake" }
+                    : { "User-Agent": "video-studio-engine-intake" };
+                  const res = await fetch(url, { headers, redirect: "follow" });
+                  if (!res.ok) {
+                    console.warn(`⚠ Skipping image ${url} (HTTP ${res.status})`);
+                    continue;
+                  }
+                  const buf = Buffer.from(await res.arrayBuffer());
+                  if (buf.length < 256) {
+                    console.warn(`⚠ Skipping unexpectedly small image ${url} (${buf.length} bytes)`);
+                    continue;
+                  }
+                  const ext = extFromContentType(res.headers.get("content-type"), url);
+                  const filename = `${String(saved + 1).padStart(2, "0")}-slide${ext}`;
+                  fs.writeFileSync(path.join(slidesDir, filename), buf);
+                  saved += 1;
+                  console.log(`✓ Downloaded ${filename} (${(buf.length / 1024).toFixed(1)} KB)`);
+                } catch (err) {
+                  console.warn(`⚠ Failed to download ${url}: ${err instanceof Error ? err.message : String(err)}`);
+                }
+              }
+              console.log(`✓ Downloaded ${saved}/${urls.length} product photo(s) into ${slidesDir}`);
+            })();
+          ' "${SLIDES_DIR}"
+
+      - name: Run Gemini multi-angle product intake generator
+        working-directory: engine
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          INTAKE_FAST_MODEL: ${{ inputs.fast_model }}
+          INTAKE_PRO_MODEL: ${{ inputs.pro_model }}
+          SLUG: ${{ steps.parse.outputs.slug }}
+          PRODUCT_NAME: ${{ steps.parse.outputs.product_name }}
+          SOURCE_URL: ${{ steps.parse.outputs.source_url }}
+          ANGLE_COUNT: ${{ steps.parse.outputs.angle_count }}
+        run: |
+          OUT_DIR="${GITHUB_WORKSPACE}/vault/products/${SLUG}"
+          npx tsx scripts/intake_product.ts \
+            --slug "${SLUG}" \
+            --product-name "${PRODUCT_NAME}" \
+            --source-url "${SOURCE_URL}" \
+            --notes-file "/tmp/vse-intake/notes.txt" \
+            --images-dir "${OUT_DIR}/slides" \
+            --angle-count "${ANGLE_COUNT}" \
+            --out-dir "${OUT_DIR}"
+
+      - name: Validate every generated video config against ProjectSchema v1.0
+        working-directory: engine
+        env:
+          SLUG: ${{ steps.parse.outputs.slug }}
+        run: |
+          for cfg in "${GITHUB_WORKSPACE}/vault/products/${SLUG}/videos/"*.json; do
+            npm run validate:project -- "${cfg}"
+          done
+
+      - name: Atomic commit & push to Product Vault
+        id: commit
+        working-directory: vault
+        env:
+          SLUG: ${{ steps.parse.outputs.slug }}
+          PRODUCT_NAME: ${{ steps.parse.outputs.product_name }}
+          ISSUE_NUMBER: ${{ inputs.issue_number }}
+        run: |
+          git config user.name "video-studio-engine[bot]"
+          git config user.email "video-studio-engine[bot]@users.noreply.github.com"
+          git add "products/${SLUG}"
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            echo "commit_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git commit -m "feat(intake): add ${PRODUCT_NAME} (${SLUG}) from #${ISSUE_NUMBER}"
+          git push origin HEAD
+          echo "commit_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Post summary comment on GitHub Issue
+        env:
+          GH_TOKEN: ${{ secrets.VAULT_PUSH_TOKEN || github.token }}
+          ISSUE_NUMBER: ${{ inputs.issue_number }}
+          SLUG: ${{ steps.parse.outputs.slug }}
+          PRODUCT_NAME: ${{ steps.parse.outputs.product_name }}
+          COMMIT_SHA: ${{ steps.commit.outputs.commit_sha }}
+          VAULT_REPO: ${{ github.repository }}
+          ACTIONS_URL: ${{ github.server_url }}/${{ github.repository }}/actions
+        run: |
+          VIDEOS_LIST=$(ls -1 "vault/products/${SLUG}/videos/"*.json | xargs -n 1 basename | sed 's/^/- `videos\//' | sed 's/$/`/')
+          SLIDES_COUNT=$(ls -1 "vault/products/${SLUG}/slides/"* 2>/dev/null | wc -l | tr -d ' ')
+          BODY_FILE="/tmp/vse-intake/comment.md"
+          cat <<EOF | sed 's/^          //' > "${BODY_FILE}"
+          ### Automated Product Intake Complete — \`${SLUG}\`
+
+          - **Product:** ${PRODUCT_NAME}
+          - **Atomic Commit:** \`${COMMIT_SHA}\` in \`${VAULT_REPO}\`
+          - **Downloaded Photos:** ${SLIDES_COUNT} file(s) in \`products/${SLUG}/slides/\`
+          - **Captions & Claim Check:** \`products/${SLUG}/captions.md\`
+
+          #### Generated Video Angles (\`stealth_matte\` Option 2)
+          ${VIDEOS_LIST}
+
+          #### Next Step
+          Check your repository's [GitHub Actions runs](${ACTIONS_URL}) to track the triggered render pipeline and download the finished MP4s from GitHub Releases.
+          EOF
+          gh issue comment "${ISSUE_NUMBER}" --repo "${VAULT_REPO}" --body-file "${BODY_FILE}"
