@@ -2,7 +2,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { runIntakePipeline, type GeminiCaller } from "../scripts/intake_product";
+import {
+  resolveIntakeModels,
+  runIntakePipeline,
+  type GeminiCaller,
+} from "../scripts/intake_product";
 import {
   DEFAULT_FAST_MODEL,
   DEFAULT_PRO_MODEL,
@@ -302,5 +306,40 @@ describe("captions.md & end-to-end mocked intake pipeline", () => {
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  it("falls back to default model IDs when INTAKE_FAST_MODEL / INTAKE_PRO_MODEL are empty or whitespace-only", () => {
+    expect(
+      resolveIntakeModels({
+        envFastModel: "",
+        envProModel: "   ",
+      }),
+    ).toEqual({
+      fastModel: DEFAULT_FAST_MODEL,
+      proModel: DEFAULT_PRO_MODEL,
+    });
+
+    expect(
+      resolveIntakeModels({
+        fastModel: "   ",
+        proModel: "",
+        envFastModel: "  \t\n ",
+        envProModel: "",
+      }),
+    ).toEqual({
+      fastModel: DEFAULT_FAST_MODEL,
+      proModel: DEFAULT_PRO_MODEL,
+    });
+
+    expect(
+      resolveIntakeModels({
+        fastModel: "  gemini-2.5-flash-lite  ",
+        envFastModel: "ignored",
+        envProModel: "  gemini-2.5-pro-preview  ",
+      }),
+    ).toEqual({
+      fastModel: "gemini-2.5-flash-lite",
+      proModel: "gemini-2.5-pro-preview",
+    });
   });
 });
