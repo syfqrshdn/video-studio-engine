@@ -186,14 +186,14 @@ export function extractImageUrlsFromIssueBody(body: string): string[] {
 
 function extractLabeledField(body: string, labels: readonly string[]): string {
   for (const label of labels) {
-    // Matches either `**Label:** value` / `Label: value` OR GitHub issue form `### Label\n\nvalue`
+    // Matches `**Label:** value`, `**Label**: value`, `Label: value`, or GitHub issue form `### Label\n\nvalue`
     const inlineRe = new RegExp(
-      `^[ \\t]*(?:[-*][ \\t]+)?(?:\\*\\*)?${label}(?:\\*\\*)?[ \\t]*:[ \\t]*(.+)$`,
+      `^[ \\t]*(?:[-*][ \\t]+)?(?:\\*\\*)?${label}(?:\\*\\*)?[ \\t]*:[ \\t]*(?:\\*\\*[ \\t]*)?(.+)$`,
       "im",
     );
     const inlineMatch = body.match(inlineRe);
     if (inlineMatch?.[1]?.trim()) {
-      return inlineMatch[1].trim();
+      return inlineMatch[1].trim().replace(/^\*\*|\*\*$/g, "").trim();
     }
 
     const headingRe = new RegExp(
