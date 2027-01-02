@@ -22,7 +22,11 @@ import {
   type AvatarTransform,
 } from "../../3d/avatars";
 import { computeStage3DCameraPose } from "../../3d/cameraPresets";
-import { GlbProductModel } from "../../3d/GlbProductModel";
+import {
+  COMMERCIAL_STUDIO_BACKDROP_GRADIENT,
+  GlbProductModel,
+  computeStudioSpecularSweep,
+} from "../../3d/GlbProductModel";
 import {
   HIGHLIGHT_ALIGNED_COLOR,
   HIGHLIGHT_STRAIN_COLOR,
@@ -187,6 +191,83 @@ const GlbToneMappingRig: React.FC<{
   }, [gl, enabled, invalidate]);
 
   return null;
+};
+
+/**
+ * Deterministic radial-gradient contact shadow + subtle dark-slate studio floor sheen
+ * rendered underneath the hero product so matte black objects never float in a void.
+ */
+function createRadialFalloffTexture(
+  r: number,
+  g: number,
+  b: number,
+  peakAlpha: number,
+  exponent: number,
+): THREE.DataTexture {
+  const size = 128;
+  const data = new Uint8Array(size * size * 4);
+  const half = (size - 1) / 2;
+
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const dx = (x - half) / half;
+      const dy = (y - half) / half;
+      const dist = Math.min(1, Math.hypot(dx, dy));
+      const falloff = Math.pow(1 - dist, exponent);
+      const alpha = Math.max(0, Math.min(255, Math.round(falloff * peakAlpha * 255)));
+      const idx = (y * size + x) * 4;
+      data[idx] = r;
+      data[idx + 1] = g;
+      data[idx + 2] = b;
+      data[idx + 3] = alpha;
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+const ContactShadowFloor: React.FC<{
+  readonly y?: number;
+  readonly radius?: number;
+}> = ({ y = -1.08, radius = 2.65 }) => {
+  const textures = useMemo(() => {
+    const floorSheen = createRadialFalloffTexture(34, 44, 58, 0.42, 1.8);
+    const contactShadow = createRadialFalloffTexture(2, 4, 8, 0.72, 2.35);
+    return { floorSheen, contactShadow };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      textures.floorSheen.dispose();
+      textures.contactShadow.dispose();
+    };
+  }, [textures]);
+
+  return (
+    <group position={[0, y, 0]}>
+      {/* Subtle dark-slate studio floor sweep */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.008, 0]}>
+        <planeGeometry args={[radius * 2.1, radius * 2.1]} />
+        <meshBasicMaterial
+          map={textures.floorSheen}
+          transparent
+          depthWrite={false}
+        />
+      </mesh>
+      {/* Grounded soft contact shadow directly under product mass */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]}>
+        <planeGeometry args={[radius * 1.12, radius * 1.12]} />
+        <meshBasicMaterial
+          map={textures.contactShadow}
+          transparent
+          depthWrite={false}
+        />
+      </mesh>
+    </group>
+  );
 };
 
 const DepthMeshProductPlane: React.FC<{
@@ -432,11 +513,18 @@ export const Stage3DSlide: React.FC<Stage3DSlideProps> = ({
 
   const hasGlbModel = !splitCfg && Boolean(modelUrl);
   const hasProductPlane = !splitCfg && !hasGlbModel && Boolean(cutoutUrl ?? imageUrl);
+  const useCommercialStudioBackdrop = hasGlbModel || theme.id !== "clean_light";
+  const specularSweep = useMemo(
+    () => computeStudioSpecularSweep(progress),
+    [progress],
+  );
 
   return (
     <AbsoluteFill
       style={{
-        background: `radial-gradient(circle at 50% 44%, ${theme.surface_color} 0%, ${theme.bg_color} 78%)`,
+        background: useCommercialStudioBackdrop
+          ? COMMERCIAL_STUDIO_BACKDROP_GRADIENT
+          : `radial-gradient(circle at 50% 44%, ${theme.surface_color} 0%, ${theme.bg_color} 78%)`,
         overflow: "hidden",
       }}
     >
@@ -470,22 +558,29 @@ export const Stage3DSlide: React.FC<Stage3DSlideProps> = ({
 
         {hasGlbModel ? (
           <>
-            {/* Balanced 3-point studio directional lighting for PBR/metallic .glb product models */}
-            <ambientLight intensity={0.45} />
+            {/* Commercial studio 3-point lighting + crisp matte-separation rim + deterministic specular sweep */}
+            <ambientLight intensity={0.5} />
             <directionalLight
-              position={[3.2, 4.2, 4.6]}
-              intensity={2.2}
+              position={[3.2, 4.4, 4.5]}
+              intensity={2.35}
               color="#FFFDF8"
             />
             <directionalLight
-              position={[-3.4, 1.6, 2.8]}
-              intensity={1.1}
+              position={[-3.6, 1.8, 3.0]}
+              intensity={1.25}
               color="#DCE8F8"
             />
+            {/* Crisp rear rim light separating matte black edges from dark-slate backdrop */}
             <directionalLight
-              position={[0.4, 2.8, -4.2]}
-              intensity={1.65}
-              color="#F8FAFC"
+              position={[0.2, 3.2, -4.6]}
+              intensity={2.4}
+              color="#E2EEFF"
+            />
+            {/* Deterministic frame-driven studio specular light sweep */}
+            <directionalLight
+              position={specularSweep.position}
+              intensity={specularSweep.intensity}
+              color="#FFFFFF"
             />
           </>
         ) : (
@@ -546,6 +641,10 @@ export const Stage3DSlide: React.FC<Stage3DSlideProps> = ({
                 totalFrames={slideDurationInFrames}
                 fps={fps}
               />
+            ) : null}
+
+            {hasGlbModel || hasProductPlane ? (
+              <ContactShadowFloor y={hasGlbModel ? -1.08 : -1.72} />
             ) : null}
 
             {hasGlbModel && modelUrl ? (

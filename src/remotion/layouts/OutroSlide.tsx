@@ -39,6 +39,27 @@ export function shouldRenderNativeOutroCard(
 }
 
 /**
+ * Resolves explicit sizing range copy from `outro_card` with zero hardcoded
+ * fallback dimensions (prevents contradictory sizing text when omitted).
+ */
+export function resolveOutroSizingRange(outroCard?: OutroSizingCard): {
+  readonly rangeLabel: string;
+  readonly rangeValue: string;
+  readonly fitNote: string;
+  readonly hasSizingText: boolean;
+} {
+  const rangeLabel = outroCard?.range_label?.trim() ?? "";
+  const rangeValue = outroCard?.range_value?.trim() ?? "";
+  const fitNote = outroCard?.fit_note?.trim() ?? "";
+  return {
+    rangeLabel,
+    rangeValue,
+    fitNote,
+    hasSizingText: Boolean(rangeLabel || rangeValue || fitNote),
+  };
+}
+
+/**
  * Fades out Slide 5 / outro text starting 0.3s before the slide ends, reaching
  * opacity 0 cleanly before the seamless loop bridge brings in Slide 1 text.
  */
@@ -261,14 +282,9 @@ export const OutroSlide: React.FC<OutroSlideProps> = ({
   );
 
   const arrowBounceY = Math.sin((frame / fps) * Math.PI * 3.5) * 7;
-  const graphicMode = outroCard?.graphic ?? "wrist_measure";
-  const rangeLabel =
-    outroCard?.range_label?.trim() ||
-    (isBm ? "JULAT SAIZ BOLEH LARAS" : "ADJUSTABLE FIT RANGE");
-  const rangeValue =
-    outroCard?.range_value?.trim() ||
-    (graphicMode === "waist_measure" ? "S – XXL" : "14 – 23 CM");
-  const fitNote = outroCard?.fit_note?.trim() || "";
+  const graphicMode = outroCard?.graphic ?? (outroCard ? "wrist_measure" : "none");
+  const { rangeLabel, rangeValue, fitNote, hasSizingText } =
+    resolveOutroSizingRange(outroCard);
 
   return (
     <AbsoluteFill style={{ pointerEvents: "none", opacity: exitOpacity }}>
@@ -347,7 +363,7 @@ export const OutroSlide: React.FC<OutroSlideProps> = ({
         ) : null}
 
         {/* Clean Native Dark-Mode Sizing / Measurement Card (when imageless or outro_card set) */}
-        {showNativeCard ? (
+        {showNativeCard && (graphicMode !== "none" || hasSizingText || specPills.length > 0) ? (
           <div
             style={{
               flex: 1,
@@ -387,46 +403,52 @@ export const OutroSlide: React.FC<OutroSlideProps> = ({
               </div>
             ) : null}
 
-            <div style={{ textAlign: "center" }}>
-              <div
-                style={{
-                  fontFamily: theme.font_mono,
-                  fontSize: 19,
-                  fontWeight: 700,
-                  letterSpacing: "0.1em",
-                  textTransform: "uppercase",
-                  color: theme.text_secondary,
-                }}
-              >
-                {rangeLabel}
+            {hasSizingText ? (
+              <div style={{ textAlign: "center" }}>
+                {rangeLabel ? (
+                  <div
+                    style={{
+                      fontFamily: theme.font_mono,
+                      fontSize: 19,
+                      fontWeight: 700,
+                      letterSpacing: "0.1em",
+                      textTransform: "uppercase",
+                      color: theme.text_secondary,
+                    }}
+                  >
+                    {rangeLabel}
+                  </div>
+                ) : null}
+                {rangeValue ? (
+                  <div
+                    style={{
+                      marginTop: rangeLabel ? 6 : 0,
+                      fontFamily: theme.font_display,
+                      fontSize: 64,
+                      fontWeight: 900,
+                      lineHeight: 1.0,
+                      letterSpacing: "-0.03em",
+                      color: theme.text_primary,
+                    }}
+                  >
+                    {rangeValue}
+                  </div>
+                ) : null}
+                {fitNote ? (
+                  <div
+                    style={{
+                      marginTop: 10,
+                      fontFamily: theme.font_body,
+                      fontSize: 24,
+                      fontWeight: 600,
+                      color: theme.text_secondary,
+                    }}
+                  >
+                    {fitNote}
+                  </div>
+                ) : null}
               </div>
-              <div
-                style={{
-                  marginTop: 6,
-                  fontFamily: theme.font_display,
-                  fontSize: 64,
-                  fontWeight: 900,
-                  lineHeight: 1.0,
-                  letterSpacing: "-0.03em",
-                  color: theme.text_primary,
-                }}
-              >
-                {rangeValue}
-              </div>
-              {fitNote ? (
-                <div
-                  style={{
-                    marginTop: 10,
-                    fontFamily: theme.font_body,
-                    fontSize: 24,
-                    fontWeight: 600,
-                    color: theme.text_secondary,
-                  }}
-                >
-                  {fitNote}
-                </div>
-              ) : null}
-            </div>
+            ) : null}
 
             {specPills.length > 0 ? (
               <div

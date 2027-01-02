@@ -160,6 +160,8 @@ def generate_cutouts_for_project(
             continue
         if str(slide.get("model_glb") or "").strip():
             continue
+        if str(slide.get("video") or "").strip():
+            continue
         if not (slide.get("depth_layer", True) or slide.get("auto_studio", False)):
             continue
         img_rel = str(slide.get("image") or "").strip()

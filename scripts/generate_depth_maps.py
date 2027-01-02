@@ -254,6 +254,8 @@ def generate_depth_maps_for_project(
             continue
         if str(slide.get("model_glb") or "").strip():
             continue
+        if str(slide.get("video") or "").strip():
+            continue
         img_rel = str(slide.get("image") or "").strip()
         if not img_rel:
             continue

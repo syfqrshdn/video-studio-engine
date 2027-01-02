@@ -260,6 +260,14 @@ export const Stage3DSplitComparisonSchema = z
   .strict();
 export type Stage3DSplitComparison = z.infer<typeof Stage3DSplitComparisonSchema>;
 
+export const Stage3DModelFramingModeSchema = z.enum([
+  "center_mass",
+  "bounding_box",
+]);
+export type Stage3DModelFramingMode = z.infer<
+  typeof Stage3DModelFramingModeSchema
+>;
+
 export const Stage3DModelConfigSchema = z
   .object({
     scale: z.number().min(0.05).max(10).optional(),
@@ -269,6 +277,9 @@ export const Stage3DModelConfigSchema = z
     explode_strength: z.number().min(0).max(3).optional(),
     float_amp: z.number().min(0).max(1).optional(),
     env_intensity: z.number().min(0).max(5).optional(),
+    focus_offset: Vec3Schema.optional(),
+    framing_mode: Stage3DModelFramingModeSchema.optional(),
+    macro_zoom: z.number().min(1).max(3.5).optional(),
   })
   .strict();
 export type Stage3DModelConfig = z.infer<typeof Stage3DModelConfigSchema>;
@@ -521,11 +532,20 @@ export const SlideCopyMapSchema = z
   .strict();
 export type SlideCopyMap = z.infer<typeof SlideCopyMapSchema>;
 
+const VIDEO_CLIP_LAYOUTS: ReadonlySet<SlideLayout> = new Set([
+  "hero_hook",
+  "callout_pointers",
+  "comparison_split",
+  "spec_pills",
+  "outro",
+]);
+
 const BaseSlideSchema = z
   .object({
     id: z.string().min(1).max(64),
     type: z.literal("stage_3d").optional(),
     image: z.string(),
+    video: z.string().optional(),
     duration_sec: z.number().min(0.5).max(15).default(3.0),
     layout: SlideLayoutSchema,
     depth_layer: z.boolean().default(true),
@@ -581,21 +601,36 @@ const BaseSlideSchema = z
       });
     }
 
+    const hasVideo = Boolean(slide.video?.trim());
+    if (hasVideo && !VIDEO_CLIP_LAYOUTS.has(slide.layout)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["video"],
+        message:
+          "video clip slides are supported on hero_hook, callout_pointers, comparison_split, spec_pills, and outro layouts",
+      });
+    }
+
     const hasModelGlb = Boolean(slide.model_glb?.trim());
     const allowsImageless3D =
       isStage3D &&
       (hasModelGlb ||
         Boolean(slide.split_comparison?.enabled) ||
         (slide.avatar !== undefined && slide.avatar !== "none"));
+    const allowsImagelessVideo = hasVideo && VIDEO_CLIP_LAYOUTS.has(slide.layout);
     const allowsImageless =
-      allowsImageless3D || isBiomechanics2D || isMacroInspect || isOutro;
+      allowsImageless3D ||
+      allowsImagelessVideo ||
+      isBiomechanics2D ||
+      isMacroInspect ||
+      isOutro;
 
     if (!allowsImageless && slide.image.trim().length === 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["image"],
         message:
-          "image path is required unless layout is biomechanics_2d, macro_inspect, outro, or stage_3d with model_glb, an avatar, or split_comparison",
+          "image path is required unless slide uses video, layout is biomechanics_2d, macro_inspect, outro, or stage_3d with model_glb, an avatar, or split_comparison",
       });
     }
   });
@@ -624,8 +659,9 @@ function normalizeSlideInput(raw: unknown): unknown {
   const isBiomechanics2D = obj.layout === "biomechanics_2d";
   const isMacroInspect = obj.layout === "macro_inspect";
   const isOutro = obj.layout === "outro";
+  const hasVideo = typeof obj.video === "string" && obj.video.trim().length > 0;
 
-  if (!isStage3D && !isBiomechanics2D && !isMacroInspect && !isOutro) {
+  if (!isStage3D && !isBiomechanics2D && !isMacroInspect && !isOutro && !hasVideo) {
     return raw;
   }
 
@@ -655,9 +691,15 @@ function normalizeSlideInput(raw: unknown): unknown {
     normalized.image = typeof obj.image === "string" ? obj.image : "";
     if (
       obj.depth_layer === undefined &&
-      typeof normalized.image === "string" &&
-      normalized.image.trim().length === 0
+      (hasVideo ||
+        (typeof normalized.image === "string" &&
+          normalized.image.trim().length === 0))
     ) {
+      normalized.depth_layer = false;
+    }
+  } else if (hasVideo) {
+    normalized.image = typeof obj.image === "string" ? obj.image : "";
+    if (obj.depth_layer === undefined) {
       normalized.depth_layer = false;
     }
   }
@@ -862,6 +904,7 @@ export function projectNeedsCutouts(project: ProjectConfig): boolean {
       !isBiomechanics2DSlide(s) &&
       !isMacroInspectSlide(s) &&
       !s.model_glb?.trim() &&
+      !s.video?.trim() &&
       (s.depth_layer || s.auto_studio) &&
       s.image.trim().length > 0,
   );
@@ -875,6 +918,7 @@ export function projectNeedsDepthMaps(project: ProjectConfig): boolean {
     (s) =>
       isStage3DSlide(s) &&
       !s.model_glb?.trim() &&
+      !s.video?.trim() &&
       s.image.trim().length > 0 &&
       !s.split_comparison?.enabled,
   );
