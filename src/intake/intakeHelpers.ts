@@ -4,8 +4,17 @@ import {
   type SlideLayout,
 } from "../schema/projectSchema";
 
-export const DEFAULT_FAST_MODEL = "gemini-2.5-flash";
-export const DEFAULT_PRO_MODEL = "gemini-2.5-pro";
+export const DEFAULT_FAST_MODEL = "gemini-3.5-flash-lite";
+export const DEFAULT_PRO_MODEL = "gemini-helium";
+export const STAGE1_FALLBACK_MODELS: readonly string[] = [
+  "gemini-3.5-flash-lite",
+  "gemini-helium",
+];
+export const STAGE2_FALLBACK_MODELS: readonly string[] = [
+  "gemini-helium",
+  "gemini-3.8-flash",
+  "gemini-3.5-flash-lite",
+];
 export const MIN_ANGLE_COUNT = 3;
 export const MAX_ANGLE_COUNT = 5;
 export const DEFAULT_ANGLE_COUNT = 3;
@@ -410,7 +419,7 @@ export async function validateOrRepairProjectConfig(params: {
 }
 
 /**
- * Builds the prompt for the fast model (`gemini-2.5-flash`) to inspect product photos
+ * Builds the prompt for the fast model (`gemini-3.5-flash-lite`) to inspect product photos
  * and raw notes, lock factual specs, and strip risky/unverified TikTok Shop claims.
  */
 export function buildFactExtractionPrompt(params: {
@@ -459,7 +468,7 @@ export function buildFactExtractionPrompt(params: {
 }
 
 /**
- * Builds the prompt for the reasoning model (`gemini-2.5-pro`) to synthesize one
+ * Builds the prompt for the reasoning model (`gemini-helium`) to synthesize one
  * distinct Option 2 `stealth_matte` video config (`ProjectSchema` v1.0) + caption metadata.
  */
 export function buildAngleGenerationPrompt(params: {
